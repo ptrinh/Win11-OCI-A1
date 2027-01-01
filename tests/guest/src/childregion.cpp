@@ -31,8 +31,28 @@ static void shows(HWND h, const char* name) {
     ReleaseDC(h, dc);
 }
 
-static void say(const char* what, HRGN r) {
-    SetWindowRgn(g_high, r, TRUE);
+static const char* name(HWND h) { return h == g_top ? "window" : h == g_low ? "below" : h == g_high ? "above" : "?"; }
+
+// What a program is told of the region, and which child is at a point.
+static void asked() {
+    HRGN r = CreateRectRgn(0, 0, 0, 0);
+    RECT b{}, box{};
+    const int kind = GetWindowRgn(g_high, r), same = GetWindowRgnBox(g_high, &box);
+    GetRgnBox(r, &b);
+    if (kind) printf("  asked: %d %ld,%ld-%ld,%ld", kind, b.left, b.top, b.right, b.bottom);
+    else printf("  asked: none");
+    if (same != kind || (kind > NULLREGION && !EqualRect(&b, &box))) printf(", the box: %d %ld,%ld-%ld,%ld", same, box.left, box.top, box.right, box.bottom);
+    DeleteObject(r);
+    printf("\n  the children:");
+    for (int x = 10; x < 200; x += 30) {
+        const POINT at{x, 60};
+        printf(" %s", name(ChildWindowFromPointEx(g_top, at, CWP_ALL)));
+        if (HWND real = RealChildWindowFromPoint(g_top, at); real != ChildWindowFromPointEx(g_top, at, CWP_ALL)) printf("/%s", name(real));
+    }
+    printf("\n");
+}
+
+static void show(const char* what) {
     MSG m;
     for (const DWORD end = GetTickCount() + 100; GetTickCount() < end; Sleep(5))
         while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&m);
@@ -49,6 +69,12 @@ static void say(const char* what, HRGN r) {
     }
     ReleaseDC(nullptr, dc);
     printf("\n");
+    asked();
+}
+
+static void say(const char* what, HRGN r) {
+    SetWindowRgn(g_high, r, TRUE);
+    show(what);
 }
 
 int main() {
@@ -65,6 +91,13 @@ int main() {
     say("its left part", CreateRectRgn(0, 0, 30, 80));
     say("nothing", CreateRectRgn(0, 0, 0, 0));
     say("its right part, and beyond", CreateRectRgn(70, 0, 500, 80));
+    say("a part of it", CreateRectRgn(20, 0, 60, 80));
+    MoveWindow(g_high, 80, 20, 110, 80, TRUE);
+    show("moved");
+    MoveWindow(g_high, 80, 20, 40, 80, TRUE);
+    show("smaller");
+    MoveWindow(g_high, 40, 20, 110, 80, TRUE);
+    show("as it was");
     say("no region again", nullptr);
     DestroyWindow(g_top);
     return 0;

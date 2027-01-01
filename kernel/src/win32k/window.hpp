@@ -392,6 +392,7 @@ void damage(Window* w);  // the whole top-level window
 void lay_over(Window* w, const Rect& r, u32* to, i32 pitch, i32 left, i32 top);
 // Where a window can draw: its rectangle or client area, less what covers it.
 std::vector<Rect> window_extent(Window* w);  // on the screen: all of it, or what its shape leaves
+bool in_window(Window* w, i32 x, i32 y);     // whether that point of the screen belongs to it, by its shape too
 std::vector<Rect> visible_region(Window* w, bool whole, bool clip_children, bool clip_siblings = true);
 
 // ---- DCs (dc.cpp) -------------------------------------------------------------------------

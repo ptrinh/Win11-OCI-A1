@@ -259,6 +259,7 @@ those tests. Most are scripts. The programs among them are in `tests/guest/src`:
 | `scrollover` | A window that scrolls below a child that stays, as a list below its header, does not take the picture of the child along |
 | `scrollpaint` | A window that scrolls, or clears its ground, is not seen before the program has painted; what moves is right |
 | `regiondc` | A device context for a region draws within it, whatever the program selects as its clip region later |
+| `childregion` | A child window with a region shows only within it, what is behind it shows beyond, and programs are told of the region |
 | `sixteen` | Text on a texture of 16 bits through the DC that Direct3D makes of its memory; statistics of frames |
 | `sameserial` | The volume's number is the same whether a file is asked for it by its name or by a handle |
 | `monitorof` | The monitor as a window sees it, with and without the taskbar, and its points on the screen |
@@ -278,7 +279,6 @@ those tests. Most are scripts. The programs among them are in `tests/guest/src`:
 | `countergone` | A program takes performance counters out of a query, before and after it has collected data, and goes on with the others |
 | `mediacontrols` | A program gets its media controls and says what it plays |
 | `opening` | Files and links lead to a program that is there; the picture of the desktop is kept, and windows hear of a new one |
-| `childregion` | A child window with a region shows only within it, and what is behind it shows beyond |
 | `cases` | Files, and keys and values of the registry, are found by names in another case, with letters beyond a to z, and are not made twice; a file is renamed to its own name in another case; programs get capital and small letters, and compare names, as on Windows |
 | `addresses` | Code runs at every address below 4 GB that a program can have it at, in 32-bit programs too |
 | `resources` | Files opened only for their resources, also those for another processor, in 32-bit programs too |

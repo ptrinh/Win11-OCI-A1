@@ -510,7 +510,7 @@ NTSYS(NtUserChildWindowFromPointEx) {
     if (!in(w->client())) return 0;
     u32 fl = c.arg32(2);
     for (Window* k = w->first_child(); k; k = k->next()) {
-        if (!in(k->rect()) || ((fl & 1) && !k->visible()) || ((fl & 2) && (k->style() & WS_DISABLED)) ||
+        if (!in_window(k, x, y) || ((fl & 1) && !k->visible()) || ((fl & 2) && (k->style() & WS_DISABLED)) ||
             ((fl & 4) && (k->exstyle() & WS_EX_TRANSPARENT)))
             continue;
         return k->hwnd;
@@ -522,12 +522,10 @@ NTSYS(NtUserRealChildWindowFromPoint) {
     if (!w) return 0;
     i32 x, y;
     split_point(c.arg(1), x, y);
-    x = screen_x(w, x);
+    x += w->client().left;  // from the left in a mirrored window too, unlike above
     y += w->client().top;
-    for (Window* k = w->first_child(); k; k = k->next()) {
-        const Rect& r = k->rect();
-        if (k->visible() && x >= r.left && x < r.right && y >= r.top && y < r.bottom) return k->hwnd;
-    }
+    for (Window* k = w->first_child(); k; k = k->next())
+        if (k->visible() && in_window(k, x, y)) return k->hwnd;
     return w->hwnd;
 }
 
@@ -714,6 +712,7 @@ NTSYS(NtUserSetWindowRgn) {
     if (r) w->shape.assign(r->rects.begin(), r->rects.end());
     if (mirrored(w))
         for (Rect& k : w->shape) k = Rect{w->rect().width() - k.right, k.top, w->rect().width() - k.left, k.bottom};
+    w->f<u64>(wnd::shape) = r ? shape_handle(w->hwnd) : 0;
     ++layout_generation();
     damage(w);
     // The window hears of it as of a new frame, and is asked anew how much of it the client area takes: LINE takes its title bar away then.
