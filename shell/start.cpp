@@ -26,7 +26,7 @@ static constexpr UINT_PTR kSlide = 1, kGlide = 2;
 static constexpr ULONGLONG kSlideTime = 100;  // ms
 
 static HWND g_window;
-static bool g_shown, g_looking, g_stale;
+static bool g_shown, g_looking;
 static std::vector<Program> g_all;
 static std::vector<std::wstring> g_pins;
 static std::wstring g_typed;
@@ -335,8 +335,9 @@ static void show() {
     SetForegroundWindow(g_window);
     SetFocus(g_window);
     SetTimer(g_window, kSlide, 15, nullptr);
-    if (g_stale) look();  // for next time: what was installed since
-    g_stale = true;
+    // What was installed since the list was made: it is there in a moment, in this menu. Also the first time, which may be long
+    // after the desktop came up, and is where somebody looks for the program they have just installed.
+    look();
 }
 
 static void launch(int item) {
