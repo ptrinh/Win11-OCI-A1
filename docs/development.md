@@ -166,6 +166,7 @@ Environment variables for debugging:
 | `POCKETNT_WATCH=x,y` | who draws on this point of the screen |
 | `POCKETNT_SCREEN_SIZE=1600x1000` | the size of the screen |
 | `POCKETNT_DPI=168` | the DPI of the session, 96 to 480; 96 if not set |
+| `POCKETNT_CGROUP=DIR` | the limits of a container are read from the files `cpu.max` and `memory.max` in this directory, for tests; without it, from the control group the kernel runs in |
 | `POCKETNT_GFLAGS=0x70` | `NtGlobalFlag`; 0x70 turns the heap's checks on |
 | `POCKETNT_GPU=0` | no GPU adapter: Direct3D programs get WARP |
 | `POCKETNT_LOG_LIMIT=2000000` | with `-v`, no more details once the log has this many bytes; the app sets it |
@@ -233,6 +234,7 @@ those tests. Most are scripts. The programs among them are in `tests/guest/src`:
 | `profile` | `LoadUserProfile` keeps the person's own profile |
 | `answers` | what programs are told about sockets, jobs, processes, memory and window classes, and the counters Task Manager reads; services that share processes |
 | `hardware` | processor identity, topology, caches, frequencies, SMBIOS, system identity and DXGI through the standard Windows interfaces |
+| `limits` | In a container with a limit, Windows has the processors and the memory of the container, every way a program can ask, and no thread runs on a processor with a higher number |
 | `serviceorder` | A program's service that starts by itself starts after Windows' own, and needs the session manager, so that neither waits for the other |
 | `clients` | Services go on when many of their clients end, some of them in the middle of a call, and so do programs that copy handles to one that ends |
 | `unanswered` | One side of a remote procedure call ends in the middle of it, and the other one's call fails |

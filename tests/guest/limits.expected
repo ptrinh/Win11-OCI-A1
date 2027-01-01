@@ -1,0 +1,10 @@
+environment: 2
+processors: 2, mask 3
+in all groups: 2 of 2
+affinity: 3 of 3
+group: 2 processors, mask 3
+threads on a processor beyond them: none
+memory: 1024 MB, no more of it free
+free: what the container has left
+exit code 0
+[exit 0]

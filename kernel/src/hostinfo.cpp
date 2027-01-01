@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -13,6 +14,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <vector>
 
 #include "boot.hpp"
 
@@ -441,6 +443,108 @@ std::vector<int> host_thread_ids(int host_pid) {
     return out;
 }
 
+namespace {
+
+// ---- the limits of a container ----
+//
+// A container is a control group (cgroup v2) with limits: so much processor time in each period (cpu.max), so much memory
+// (memory.max). Linux still shows the whole computer in /proc, and a Windows that believed it would start a thread for each
+// of 64 processors where it may use two, and plan with memory that it is never given.
+
+// The control groups this process is in, its own first and then those around it: each of them may set a limit. With
+// POCKETNT_CGROUP it is that directory alone, which a test fills.
+const std::vector<std::string>& group_dirs() {
+    static const std::vector<std::string> dirs = [] {
+        std::vector<std::string> out;
+        if (const char* dir = std::getenv("POCKETNT_CGROUP")) {
+            out.push_back(std::string(dir) + "/");
+            return out;
+        }
+        // "0::/path" is the line of cgroup v2. In a container's own namespace the path is "/", and the limits are there.
+        const std::string all = "\n" + slurp("/proc/self/cgroup");
+        const size_t at = all.find("\n0::/");
+        if (at == std::string::npos) return out;
+        std::string path = all.substr(at + 4, all.find('\n', at + 1) - at - 4);
+        while (path.size() > 1 && path.back() == '/') path.pop_back();
+        for (;;) {
+            out.push_back("/sys/fs/cgroup" + (path == "/" ? std::string() : path) + "/");
+            if (path == "/") break;
+            path.erase(path.rfind('/'));
+            if (path.empty()) path = "/";
+        }
+        return out;
+    }();
+    return dirs;
+}
+
+// A number in a file of a control group; none where the file is not there or says "max".
+bool group_number(const std::string& file, u64& out) {
+    char buf[64];
+    if (slurp_buf(file.c_str(), buf, sizeof buf) <= 0 || buf[0] < '0' || buf[0] > '9') return false;
+    out = std::strtoull(buf, nullptr, 10);
+    return true;
+}
+
+// Memory that the group has and could give up at once: the files it has read. Linux counts them for MemAvailable, too.
+u64 group_file_cache(const std::string& dir) {
+    const std::string stat = "\n" + slurp((dir + "memory.stat").c_str());
+    u64 sum = 0;
+    for (const char* name : {"\ninactive_file ", "\nactive_file "})
+        if (const size_t at = stat.find(name); at != std::string::npos) sum += std::strtoull(stat.c_str() + at + std::strlen(name), nullptr, 10);
+    return sum;
+}
+
+}  // namespace
+
+u32 host_cpu_count() {
+    const long online = sysconf(_SC_NPROCESSORS_ONLN);
+    u32 n = online > 0 && online <= 64 ? static_cast<u32>(online) : 1;
+    for (const std::string& dir : group_dirs()) {
+        char buf[64];
+        unsigned long long quota = 0, period = 0;
+        // "max 100000" is no limit; "150000 100000" is one processor and a half, for which Windows gets two.
+        if (slurp_buf((dir + "cpu.max").c_str(), buf, sizeof buf) <= 0 || std::sscanf(buf, "%llu %llu", &quota, &period) != 2 || !period) continue;
+        n = static_cast<u32>(std::min<u64>(n, std::max<u64>(1, (quota + period - 1) / period)));
+    }
+    return n;
+}
+
+namespace {
+
+// The group with the least memory of those this process is in, if any of them has a limit.
+struct GroupMemory {
+    u64 limit = 0, used = 0;
+    u64 swap = ~0ull, swap_used = 0;  // beside the memory
+};
+GroupMemory group_memory() {
+    GroupMemory out;
+    // Where no group had a file for it, as on a phone, none is asked again: programs ask for the memory all the time.
+    static std::atomic<bool> none{false};
+    if (none.load(std::memory_order_relaxed)) return out;
+    const std::string* limiting = nullptr;
+    bool any = false;
+    for (const std::string& dir : group_dirs()) {
+        u64 limit = 0;
+        const std::string file = dir + "memory.max";
+        if (!group_number(file, limit)) {
+            any = any || access(file.c_str(), R_OK) == 0;
+            continue;
+        }
+        any = true;
+        if (!limiting || limit < out.limit) out.limit = limit, limiting = &dir;
+    }
+    if (!any) none.store(true, std::memory_order_relaxed);
+    if (!limiting) return out;
+    u64 current = 0;
+    group_number(*limiting + "memory.current", current);
+    out.used = current - std::min(current, group_file_cache(*limiting));
+    group_number(*limiting + "memory.swap.max", out.swap);
+    group_number(*limiting + "memory.swap.current", out.swap_used);
+    return out;
+}
+
+}  // namespace
+
 static u64 pages_bytes(int key) {
     long pages = sysconf(key), size = sysconf(_SC_PAGESIZE);
     return pages > 0 && size > 0 ? static_cast<u64>(pages) * size : 0;
@@ -465,6 +569,14 @@ HostMemory host_memory() {
         std::fclose(f);
     }
     if (!have_available) available = pages_bytes(_SC_AVPHYS_PAGES);
+    if (const GroupMemory group = group_memory(); group.limit && group.limit < total) {
+        // In a container with less memory than the computer: that is all there is, and what the container has not used of it
+        // is all that is left, however much the computer has free.
+        total = group.limit & ~u64{4095};
+        available = std::min(available, total - std::min(total, group.used));
+        swap = std::min(swap, group.swap);
+        unused = std::min(unused, swap - std::min(swap, group.swap_used));
+    }
     available = std::min(total, available);
     mem_free = std::min(available, mem_free);
     // Approximate Windows commit by memory in use plus occupied swap, not Linux overcommit reservations.

@@ -14,6 +14,7 @@
 #include "boot.hpp"
 #include "console.hpp"
 #include "fs.hpp"
+#include "hostinfo.hpp"
 #include "linux.hpp"
 #include "log.hpp"
 #include "nls.hpp"
@@ -192,8 +193,7 @@ int main(int argc, char** argv) {
     g_config.lcid = language.lcid;
     g_config.acp = acp ? acp : language.acp;
     g_config.oemcp = acp ? acp : language.oemcp;
-    long n = sysconf(_SC_NPROCESSORS_ONLN);
-    g_config.cpus = n > 0 && n <= 64 ? static_cast<u32>(n) : 1;
+    g_config.cpus = win32k::session_processors(host_cpu_count());
 
     if (!child) {
         // The program: a Windows path, a System32 name, or a host file.
