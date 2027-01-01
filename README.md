@@ -1,5 +1,10 @@
 # Win11-OCI-A1
 
+![A browser tab with Apache Guacamole showing the Windows desktop on the A1: ArtCraft Launcher with its list of apps, PdfCraft open behind it](docs/images/guacamole-artcraft.png)
+
+*Controlled from a web browser through [Apache Guacamole](https://guacamole.apache.org/), which connects to the
+container's VNC port. On the A1, without a GPU: ArtCraft Launcher and PdfCraft, programs for x64.*
+
 **Windows 11 ARM64 programs in Docker on an Oracle Cloud "Always Free" Ampere A1 VM (arm64, 4 cores,
 24 GB, no KVM, no GPU, no screen), used from a browser or a VNC viewer.**
 
@@ -41,11 +46,6 @@ issues, not upstream's.
 > **Not a sandbox.** The kernel does not enforce Windows' security boundaries: every program runs as
 > administrator of its machine, with the rights of the container's user. Run programs you trust, keep
 > the ports on the loopback, and give each person a container of their own.
-
-![A browser tab with Apache Guacamole showing the Windows desktop on the A1: ArtCraft Launcher with its list of apps, PdfCraft open behind it](docs/images/guacamole-artcraft.png)
-
-*Controlled from a web browser through [Apache Guacamole](https://guacamole.apache.org/), which connects to the
-container's VNC port. On the A1, without a GPU: ArtCraft Launcher and PdfCraft, programs for x64.*
 
 ## What was seen working
 
