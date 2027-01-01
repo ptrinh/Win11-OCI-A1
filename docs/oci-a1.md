@@ -160,15 +160,26 @@ identical pages (`prctl(PR_SET_MEMORY_MERGE)` before anything else starts; the c
 unprivileged container). It changes nothing until the host runs KSM. `scripts/a1-host-memory.sh`
 switches KSM and zram on the host and puts an idle container away (`park`).
 
-**Not measured for these machines.** While this work was done another test on the same VM was
-switching the host's zram and KSM on and off for its own containers, and the measurement here was held
-back so that the two would not disturb each other. What can be said without it: a machine's anonymous
-memory is 0.12 to 0.2 GB, so four machines have about 0.6 GB that KSM could look at and zram could put
-away. In iDroid-OCI-A1, where the script comes from, two macOS machines had 5.5 GB, KSM saved a third
-of it at 6 % of a core for `ksmd`, and a parked machine came back half a second slower on its first
-action. Here the whole possible saving is of the order of what `ksmd` costs, so for a handful of
-machines on an A1 neither is needed; they are there for hosts with many machines, and `A1_KSM=1` costs
-nothing while the host's KSM is off.
+**Not measured under control for these machines.** While this work was done another test on the same
+VM was switching the host's zram and KSM on and off for its own containers, and the measurement here
+was held back so that the two would not disturb each other. One thing could be read off without
+touching anything, while that test had KSM on (2000 pages every 20 ms, after its first full scan):
+
+| Machine | Anonymous memory before (KSM off) | With the host's KSM on | Merged mappings in its processes (`/proc/PID/ksm_stat`) |
+| --- | --- | --- | --- |
+| the one in use | 209 MB | 144 MB | 36 MB |
+| test machine, Explorer open, 1920x1080 | 193 MB | 140 MB | 37 MB |
+| test machine, Explorer and Notepad open | 169 MB | 134 MB | 35 MB |
+| test machine started after that scan had passed | 121 MB | 121 MB | 0 |
+
+So `A1_KSM=1` works from an unprivileged container, and KSM took about 35 MB from each machine, a
+fifth to a quarter, within one scan. The "before" figures are from up to an hour earlier and the
+machines were used in between, so the differences are not exact; what `ksmd` cost for these machines
+cannot be told apart from what it cost for the other test's containers; and zram with `park` was not
+tried on them at all. In absolute terms it is little: four machines would give back about 0.15 GB,
+where two macOS machines in iDroid-OCI-A1 (where the script comes from) gave back 2 GB at 6 % of a
+core for `ksmd`. For a handful of machines on an A1 neither switch is needed; they are there for hosts
+with many machines, and `A1_KSM=1` costs nothing while the host's KSM is off.
 
 ## Upstream 0.6.0, and the build from source
 
