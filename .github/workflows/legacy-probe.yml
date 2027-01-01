@@ -16,7 +16,7 @@ jobs:
           version: "2.0"
       - run: |
           cd probe
-          wcl -q -bt=windows -l=windows -fe=hello16.exe hello16.c
+          wcl -q -bt=windows -l=windows -i="$WATCOM/h/win" -fe=hello16.exe hello16.c
           wcl -q -bt=dos -l=dos -fe=hellodos.exe hellodos.c
           ls -l; sha256sum *.exe
       - uses: actions/upload-artifact@v4
