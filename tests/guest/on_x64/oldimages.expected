@@ -1,0 +1,14 @@
+dos.exe      section C0000130  CreateProcess 216
+dosnew.exe   section C0000130  CreateProcess 216
+dosfar.exe   section C0000130  CreateProcess 216
+win16.exe    section C0000131  CreateProcess 216
+ne0.exe      section C0000130  CreateProcess 216
+os2.exe      section C0000130  CreateProcess 216
+le.exe       section C0000130  CreateProcess 216
+lx.exe       section C0000130  CreateProcess 216
+other.exe    section C0000130  CreateProcess 216
+short.exe    section C0000130  CreateProcess 216
+text.exe     section C000012F  CreateProcess 216
+empty.exe    section C0000020  CreateProcess 193
+dos.com      section C000012F  CreateProcess 216
+[exit 0]

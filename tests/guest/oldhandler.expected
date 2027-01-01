@@ -1,0 +1,8 @@
+dos: "c:\t\old dos.exe" one "two three"
+old dos.exe: exit code 0
+windows: "c:\t\oldwin.exe" one "two three"
+oldwin.exe: exit code 0
+dos: "c:\t\old.com" one "two three"
+old.com: exit code 0
+text.exe: error 216
+[exit 0]

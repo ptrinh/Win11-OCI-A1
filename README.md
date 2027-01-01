@@ -138,6 +138,7 @@ The figures behind each choice are in [docs/oci-a1.md](docs/oci-a1.md).
 | `A1_VNC_ZLIB` | `1` | | `direct`: compression level 1 to 9, or `rle`. |
 | `A1_VNC_PASSWORD` | none | none | VNC asks for it. Without one, anybody who reaches the port is in. |
 | `A1_SERVICES_OFF` | none | none | Windows services that never start, by name (`POCKETNT_SERVICES`). |
+| `A1_LEGACY` | `0` | `0` | `1`: programs for MS-DOS and 16-bit Windows start in emulators that are downloaded for it. See [Old programs](#old-programs). |
 | `A1_RESIZE` | `scale` | `scale` | noVNC: `scale` the picture, or `remote`: Windows takes the size of the browser's window. |
 | `A1_EDGE` | `1` | `1` | Microsoft Edge is installed with Windows (1.1 GB). Only at installation. |
 | `A1_LANGUAGE` | `en` | `en` | The language of Windows that is downloaded. Only at installation. |
@@ -148,6 +149,29 @@ Upstream's own variables (`POCKETNT_*`, in its [docs/linux.md](docs/linux.md)) p
 Container limits that were measured with: `--cpus 2 --cpu-shares 16 --memory 4g`. A bare desktop holds
 0.12 GB of anonymous memory, with Edge and four other programs open 0.46 GB, so the memory limit is
 room for what you run and for file cache, not a need (a smaller limit was not tried).
+
+## Old programs
+
+Windows 11 runs no program for MS-DOS and none for 16-bit Windows (Windows 3.x): Microsoft's part for that, NTVDM, only ever was in
+32-bit Windows for x86. With `-e A1_LEGACY=1` such a program starts all the same, from Explorer, `cmd` or another program, in an
+emulator:
+
+| Program | Starts in | From | License |
+| --- | --- | --- | --- |
+| 16-bit Windows (`NE`) | [otvdm (winevdm)](https://github.com/otya128/winevdm) 0.9.0, a 32-bit program | its release on GitHub | GPL-2.0 |
+| MS-DOS (`MZ`, `.com`) | [DOSBox-X](https://github.com/joncampbell123/dosbox-x) 2026.12.01, for ARM64 or x64 | its release on GitHub | GPL-2.0 |
+
+Off by default. At the first start with the setting, the entrypoint downloads both from their authors' release pages (45 MB), checks
+each against a SHA-256 that is written in `docker/entrypoint.sh`, and unpacks them into `C:\legacy`; neither is in the image or in this
+repository. otvdm needs Microsoft's Visual C++ runtime for x86, which Windows 11 does not bring: it is downloaded from Microsoft's
+server (14 MB) and installed by its own installer, and Microsoft's license terms for it apply. PocketNT's kernel then starts the
+emulator in place of the old program (`POCKETNT_WIN16` and `POCKETNT_DOS`, which the entrypoint sets; a value of your own for either
+names another emulator: its full path and first arguments).
+
+What to expect: it is an emulator inside Windows, on ARM64 the 16-bit one is itself translated from x86 by Windows, so these programs
+are slow by today's measure and fast by theirs. A program for MS-DOS gets a DOSBox-X window of its own, with its folder as drive C:,
+and does not get the arguments it was started with; its output does not come back to the `cmd` window that started it. Without
+`A1_LEGACY=1` at a later start the emulators stay in `C:\legacy` and are not used.
 
 ## Several machines
 
