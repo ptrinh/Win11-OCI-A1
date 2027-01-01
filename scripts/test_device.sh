@@ -319,6 +319,7 @@ for n in "${names[@]}"; do
         # A control group as a container with a processor and a half and 1 GB has it (kernel/src/hostinfo.cpp).
         [ "$n" = limits ] && env+=" POCKETNT_CGROUP=$PNT_DIR/rootfs/t/limits" &&
             adb shell "mkdir -p $PNT_DIR/rootfs/t/limits && cd $PNT_DIR/rootfs/t/limits && echo '150000 100000' >cpu.max && echo 1073741824 >memory.max && echo 268435456 >memory.current" </dev/null
+        [ "$n" = oldhandler ] && env+=" POCKETNT_DOS='C:\\Windows\\System32\\cmd.exe /c echo dos:' POCKETNT_WIN16='\"C:\\Windows\\System32\\cmd.exe\" /c echo windows:'"
         [ "$n" = gpu ] && env+=" POCKETNT_GPU_LACKS=transcode"  # its block scenes compare random bytes with WARP
         [[ $n == powersettings || $n == typing ]] && env+=" POCKETNT_INPUT=rootfs/t/input.txt"
         [ "$n" = movingwall ] && env+=" POCKETNT_DPI=96 POCKETNT_SCREEN_SIZE=1280x800"

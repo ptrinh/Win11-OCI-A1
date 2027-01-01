@@ -129,6 +129,8 @@ docker stop win11-1                                                  # Windows s
 | `A1_VNC_ZLIB` | `1` | | `direct`：压缩级别 1 到 9，或 `rle`。 |
 | `A1_VNC_PASSWORD` | 无 | 无 | VNC 会要求输入它。不设的话，任何能连到端口的人都能进来。 |
 | `A1_SERVICES_OFF` | 无 | 无 | 永不启动的 Windows 服务，按名称指定（`POCKETNT_SERVICES`）。 |
+| `A1_LEGACY` | `0` | `0` | `1`：MS-DOS 和 16 位 Windows 的程序在为此下载的模拟器中启动。见[老程序](#老程序)。 |
+| `ACCEPT_VCREDIST_LICENSE` | | | `yes`，与 `A1_LEGACY=1` 一起：按 Microsoft 的条款下载并安装 Microsoft 的 x86 版 Visual C++ 运行库。 |
 | `A1_RESIZE` | `scale` | `scale` | noVNC：`scale` 缩放画面，或 `remote`：Windows 采用浏览器窗口的大小。 |
 | `A1_EDGE` | `1` | `1` | Microsoft Edge 随 Windows 一起安装（1.1 GB）。仅在安装时有效。 |
 | `A1_LANGUAGE` | `en` | `en` | 所下载的 Windows 的语言。仅在安装时有效。 |
@@ -139,6 +141,27 @@ docker stop win11-1                                                  # Windows s
 测量时使用的容器限制：`--cpus 2 --cpu-shares 16 --memory 4g`。一个空桌面占用
 0.12 GB 匿名内存，打开 Edge 和另外四个程序时是 0.46 GB，所以内存限制是留给你运行的程序和文件缓存的空间，
 而不是必需的量（没有试过更小的限制）。
+
+## 老程序
+
+Windows 11 既不运行 MS-DOS 程序，也不运行 16 位 Windows（Windows 3.x）程序：Microsoft 负责这件事的部分 NTVDM 只存在于 x86 的
+32 位 Windows 中。加上 `-e A1_LEGACY=1` 后，这类程序仍然可以从 Explorer、`cmd` 或其他程序启动，运行在模拟器里：
+
+| 程序 | 在其中启动 | 来源 | 许可证 |
+| --- | --- | --- | --- |
+| 16 位 Windows（`NE`） | [otvdm (winevdm)](https://github.com/otya128/winevdm) 0.9.0，一个 32 位程序 | 它在 GitHub 上的发布版 | GPL-2.0 |
+| MS-DOS（`MZ`、`.com`） | [DOSBox-X](https://github.com/joncampbell123/dosbox-x) 2026.12.01，ARM64 或 x64 版 | 它在 GitHub 上的发布版 | GPL-2.0 |
+
+默认关闭。第一次带此设置启动时，entrypoint 从作者的发布页下载两者（45 MB），分别用写在 `docker/entrypoint.sh` 里的 SHA-256
+校验，然后解压到 `C:\legacy`；两者都不在镜像里，也不在本仓库里。otvdm 需要 Microsoft 的 x86 版 Visual C++ 运行库，而 Windows 11
+不自带：它从 Microsoft 的服务器下载（14 MB），由它自己的安装程序安装，但仅当你同时设置 `ACCEPT_VCREDIST_LICENSE=yes` 时才会这样做，
+这表示你接受 [Microsoft 针对它的许可条款](https://visualstudio.microsoft.com/license-terms/vs2022-cruntime/)；不设置的话，MS-DOS
+程序可以启动，16 位 Windows 程序不能。之后 PocketNT 的内核用模拟器代替老程序启动（`POCKETNT_WIN16` 和 `POCKETNT_DOS`，由
+entrypoint 设置；自行给其中之一赋值即指定另一个模拟器：它的完整路径和起始参数）。
+
+可以期待什么：这是 Windows 里面的模拟器，在 ARM64 上 16 位模拟器本身还要由 Windows 从 x86 翻译，所以这些程序按今天的标准算慢，
+按它们当年的标准算快。MS-DOS 程序有一个自己的 DOSBox-X 窗口，以它所在的文件夹作为 C: 盘，并且拿不到启动它时带的参数；它的输出
+不会回到启动它的 `cmd` 窗口。之后某次启动不带 `A1_LEGACY=1` 时，模拟器仍留在 `C:\legacy` 中，但不会被使用。
 
 ## 多台机器
 

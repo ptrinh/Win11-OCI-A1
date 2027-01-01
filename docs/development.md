@@ -174,6 +174,8 @@ Environment variables for debugging:
 | `POCKETNT_SOUND=file.wav` | what programs play goes into this file, not to the speaker |
 | `POCKETNT_GPU_LOG=1` | `pntgpu` logs every command it is given |
 | `POCKETNT_GPU_OLD=1` | `pntgpu` does without what Vulkan 1.1 lacks |
+| `POCKETNT_DOS='C:\dos\emulator.exe -run'` | a program for MS-DOS is started with this one, which the user installed: its full path and first arguments; the program's path and its arguments follow. Not set: Windows' own answer, that it cannot run it |
+| `POCKETNT_WIN16='C:\win16\emulator.exe'` | the same for a program for 16-bit Windows |
 | `POCKETNT_SERVICES=Themes=4,WerSvc=3` | when services start: 2 with Windows, 3 when a program wants them, 4 never |
 | `POCKETNT_GPU_MEMORY=imported` | this way of sharing memory with the GPU and no other: `exported`, `plain`, `dmabuf` or `imported` |
 | `POCKETNT_GPU_CACHE=FILE` | where the pipelines that the GPU's driver has made are kept; without it `rootfs.pipelines`, beside the root |

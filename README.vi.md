@@ -138,6 +138,8 @@ Các số liệu đằng sau từng lựa chọn nằm trong [docs/oci-a1.md](do
 | `A1_VNC_ZLIB` | `1` | | `direct`: mức nén 1 đến 9, hoặc `rle`. |
 | `A1_VNC_PASSWORD` | không có | không có | VNC hỏi mật khẩu này. Không đặt thì bất kỳ ai tới được cổng đều vào được. |
 | `A1_SERVICES_OFF` | không có | không có | Các service của Windows không bao giờ khởi động, theo tên (`POCKETNT_SERVICES`). |
+| `A1_LEGACY` | `0` | `0` | `1`: chương trình cho MS-DOS và Windows 16-bit khởi động trong các trình giả lập được tải về cho việc đó. Xem [Chương trình cũ](#chương-trình-cũ). |
+| `ACCEPT_VCREDIST_LICENSE` | | | `yes`, cùng với `A1_LEGACY=1`: Visual C++ runtime cho x86 của Microsoft được tải về và cài, theo điều khoản của Microsoft. |
 | `A1_RESIZE` | `scale` | `scale` | noVNC: `scale` co giãn hình ảnh, hoặc `remote`: Windows nhận kích thước của cửa sổ trình duyệt. |
 | `A1_EDGE` | `1` | `1` | Microsoft Edge được cài cùng Windows (1.1 GB). Chỉ có tác dụng lúc cài đặt. |
 | `A1_LANGUAGE` | `en` | `en` | Ngôn ngữ của bản Windows được tải về. Chỉ có tác dụng lúc cài đặt. |
@@ -148,6 +150,31 @@ Các biến của chính upstream (`POCKETNT_*`, trong [docs/linux.md](docs/linu
 Giới hạn container đã dùng khi đo: `--cpus 2 --cpu-shares 16 --memory 4g`. Một desktop trống giữ
 0.12 GB bộ nhớ anonymous, khi mở Edge và bốn chương trình khác là 0.46 GB, nên giới hạn bộ nhớ là
 chỗ cho những gì bạn chạy và cho file cache, không phải mức cần thiết (chưa thử giới hạn nhỏ hơn).
+
+## Chương trình cũ
+
+Windows 11 không chạy chương trình nào cho MS-DOS và cũng không chạy chương trình nào cho Windows 16-bit (Windows 3.x): phần của
+Microsoft lo việc đó, NTVDM, chỉ từng có trong Windows 32-bit cho x86. Với `-e A1_LEGACY=1`, chương trình như vậy vẫn khởi động
+được, từ Explorer, `cmd` hoặc một chương trình khác, trong một trình giả lập:
+
+| Chương trình | Khởi động trong | Lấy từ | Giấy phép |
+| --- | --- | --- | --- |
+| Windows 16-bit (`NE`) | [otvdm (winevdm)](https://github.com/otya128/winevdm) 0.9.0, một chương trình 32-bit | bản phát hành của nó trên GitHub | GPL-2.0 |
+| MS-DOS (`MZ`, `.com`) | [DOSBox-X](https://github.com/joncampbell123/dosbox-x) 2026.12.01, cho ARM64 hoặc x64 | bản phát hành của nó trên GitHub | GPL-2.0 |
+
+Mặc định tắt. Ở lần khởi động đầu tiên có thiết lập này, entrypoint tải cả hai từ trang phát hành của tác giả (45 MB), kiểm từng
+cái với SHA-256 ghi trong `docker/entrypoint.sh`, rồi giải nén vào `C:\legacy`; không cái nào nằm trong image hay trong repo này.
+otvdm cần Visual C++ runtime cho x86 của Microsoft, thứ Windows 11 không có sẵn: nó được tải từ máy chủ của Microsoft (14 MB) và
+cài bằng bộ cài của chính nó, nhưng chỉ khi bạn đặt thêm `ACCEPT_VCREDIST_LICENSE=yes`, tức là bạn chấp nhận
+[điều khoản giấy phép của Microsoft cho nó](https://visualstudio.microsoft.com/license-terms/vs2022-cruntime/); không có thiết lập đó
+thì chương trình cho MS-DOS khởi động được còn chương trình cho Windows 16-bit thì không. Sau đó nhân của PocketNT khởi động trình
+giả lập thay cho chương trình cũ (`POCKETNT_WIN16` và `POCKETNT_DOS`, do entrypoint đặt; tự đặt giá trị cho một trong hai là chỉ
+định trình giả lập khác: đường dẫn đầy đủ và các tham số đầu của nó).
+
+Nên chờ đợi gì: đây là trình giả lập bên trong Windows, và trên ARM64 trình giả lập 16-bit còn được Windows dịch từ x86, nên các
+chương trình này chậm theo chuẩn ngày nay và nhanh theo chuẩn của chúng. Chương trình cho MS-DOS có một cửa sổ DOSBox-X riêng, với
+thư mục của nó làm ổ C:, và không nhận được các tham số nó được gọi kèm; đầu ra của nó không quay về cửa sổ `cmd` đã gọi nó. Ở lần
+khởi động sau mà không có `A1_LEGACY=1`, các trình giả lập vẫn nằm trong `C:\legacy` và không được dùng.
 
 ## Nhiều máy
 

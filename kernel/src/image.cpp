@@ -226,10 +226,23 @@ static void make_changes(u8* image, u64 size, const std::vector<ImageInfo::Chang
     }
 }
 
+// A file that begins as a program and is none for Windows NT. Windows tells those for 16-bit Windows from all others, which it takes
+// for programs for MS-DOS: CreateProcess has another answer for each, and on x64 looks for a newer program in place of the first kind.
+static NTSTATUS old_program(int fd, const u8* hdr, ssize_t n) {
+    u8 ne[0x40];
+    const u32 lfanew = n >= 0x40 ? rd<u32>(hdr + 0x3C) : 0;
+    const ssize_t got = lfanew ? pread(fd, ne, sizeof ne, lfanew) : 0;
+    if (got >= 4 && rd<u32>(ne) == 0x4550) return st::INVALID_IMAGE_FORMAT;  // for Windows NT, and cut short
+    const bool windows = got == sizeof ne && ne[0] == 'N' && ne[1] == 'E' && ne[0x36] == 2;  // ne_exetyp: Windows
+    return windows ? st::INVALID_IMAGE_WIN_16 : st::INVALID_IMAGE_PROTECT;
+}
+
 static NTSTATUS parse_headers(int fd, const u8* hdr, ssize_t n, ImageInfo& out, u32& config_rva) {
-    if (n < 0x40 || hdr[0] != 'M' || hdr[1] != 'Z') return 0xC000012F;  // STATUS_INVALID_IMAGE_NOT_MZ: a script, say
+    if (n <= 0) return st::INVALID_FILE_FOR_SECTION;  // an empty file
+    if (n < 2 || hdr[0] != 'M' || hdr[1] != 'Z') return st::INVALID_IMAGE_NOT_MZ;  // a script, say
+    if (n < 0x40) return st::INVALID_IMAGE_PROTECT;
     u32 lfanew = rd<u32>(hdr + 0x3C);
-    if (lfanew + 0x18 + 0x70 > static_cast<u32>(n) || rd<u32>(hdr + lfanew) != 0x4550) return st::INVALID_IMAGE_FORMAT;
+    if (lfanew + 0x18 + 0x70 > static_cast<u32>(n) || rd<u32>(hdr + lfanew) != 0x4550) return old_program(fd, hdr, n);
     const u8* fh = hdr + lfanew + 4;
     const u8* oh = fh + 20;
     out.machine = rd<u16>(fh + 0);

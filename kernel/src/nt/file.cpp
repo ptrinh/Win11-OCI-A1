@@ -1768,7 +1768,7 @@ static NTSTATUS create_section(Call& c, u64 handle_out, u32 access, u64 attrs, u
         // Windows without media: not there. Programs then take a decoder of their own, or say what they miss.
         if (!decoder_image_allowed(upcase(f->nt_path), f->host_path)) return st::DLL_NOT_FOUND;
         s = read_image_info(sec->fd, sec->img);
-        if (!nt_success(s)) return st::INVALID_IMAGE_FORMAT;
+        if (!nt_success(s)) return s;
         // For its resources alone it may be for any processor: SEC_IMAGE_NO_EXECUTE, or one that has no code, as many DLLs with a
         // program's texts are.
         if ((alloc_attrs & 0x11000000) != 0x11000000 && !sec->img.runs() && (sec->img.contains_code || sec->img.managed)) {
