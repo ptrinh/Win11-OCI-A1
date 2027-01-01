@@ -60,6 +60,7 @@ default A1_VNC_ZLIB 1 1                   # direct: the level of compression, 1 
 default A1_VNC_COMPRESSION 2 2            # x11: noVNC's compression level, 0 to 9
 default A1_VNC_QUALITY 6 6                # x11: noVNC's JPEG quality, 0 to 9
 default A1_RESIZE scale scale             # noVNC: scale (the picture is scaled) or remote (Windows takes the size of the browser's window)
+default A1_NATIVE_IMAGES 1 0              # once, a minute after the first start: .NET's libraries are compiled (2 minutes of a core, 220 MB)
 default A1_EDGE 1 1                       # Microsoft Edge is installed with Windows: 750 MB
 default A1_LANGUAGE en en
 default A1_UPDATES 0 0                    # x11: 1 has pocketnt-desktop ask GitHub once a day for a new PocketNT
@@ -168,6 +169,18 @@ version=$($HERE/pocketnt-desktop --version 2>/dev/null | cut -d' ' -f2)
 say "PocketNT $version, A1_VIEWER=$A1_VIEWER, ${A1_RESOLUTION} at ${A1_FPS} frames a second, renderer $A1_RENDERER, services off: ${POCKETNT_SERVICES:-none}"
 say "browser: http://127.0.0.1:8080/  VNC: port 5900  (publish both on the host's loopback only)"
 stop_all() { kill $(jobs -p) 2>/dev/null; }
+
+# ---- .NET's libraries as native code, once ----
+# PocketNT's desktop does this by itself, but only while 14 processes or fewer run (Android allows few), which a desktop here never
+# has: without it PowerShell compiles itself at every start. A machine made from a base that has them finds them there.
+native=$DATA/state/a1-native
+if [ "$A1_NATIVE_IMAGES" = 1 ] && [ ! -e "$native" ] && ! ls -d "$ROOT"/Windows/assembly/NativeImages_v4* >/dev/null 2>&1; then
+    ( sleep "${A1_NATIVE_DELAY:-60}"
+      say ".NET's libraries are being compiled, which takes about two minutes, once"
+      if nice -n 19 $HERE/pocketnt --root "$ROOT" pntshell.exe native </dev/null >/dev/null 2>&1; then
+          touch "$native"; say ".NET's libraries are compiled"
+      else say ".NET's libraries were not all compiled; the next start tries again"; fi ) &
+fi
 
 # ---- the screen ----
 if [ "$A1_VIEWER" = direct ]; then
