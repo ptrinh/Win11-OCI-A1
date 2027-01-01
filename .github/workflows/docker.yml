@@ -1,19 +1,31 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Builds the container image for linux/arm64 on GitHub's ARM runner and publishes it to
-# ghcr.io/<owner>/<repository, lower case>: "latest" from main, the branch's name from claude/**
-# branches and manual runs, and tags v*. The image holds PocketNT's unchanged release archive
-# (its version and checksum are pinned in the Dockerfile) and no file of Windows.
+# Builds the container image for linux/arm64 and publishes it to ghcr.io/<owner>/<repository, lower case>:
+# "latest" from main, the branch's name from claude/** branches and manual runs, and tags a1-*.
+#
+# The kernel layer in the image is built here from the source in this repository, the way upstream's own
+# workflow (build.yml, jobs "desktop" and "apk") builds its release archive for Linux on ARM64:
+#   desktop   the program with the window, the sound and the GPU's host (linux/build_desktop.sh), on an ARM64 runner
+#   programs  the kernel (CMake with the Android NDK: static programs that need nothing of Android), the shell and
+#             the drivers that go into Windows (zig and llvm-mingw), packed by scripts/pack_linux.sh
+#   image     the container image from that archive
+# A manual run with "prebuilt" takes upstream's published release instead (version and checksum in the Dockerfile).
+# No file of Windows is in the image either way.
 name: Docker
 
 on:
   push:
     branches: [main, 'claude/**']
     tags: ['a1-*']
-    paths: ['Dockerfile', '.dockerignore', 'docker/**', '.github/workflows/docker.yml']
+    paths: ['Dockerfile', '.dockerignore', 'docker/**', '.github/workflows/docker.yml', 'kernel/**', 'shell/**', 'driver/**', 'setup/**', 'linux/**', 'app/AndroidManifest.xml', 'scripts/build_*.sh', 'scripts/pack_linux.sh', 'scripts/get_windows.py']
   pull_request:
     paths: ['Dockerfile', '.dockerignore', 'docker/**', '.github/workflows/docker.yml']
   workflow_dispatch:
+    inputs:
+      prebuilt:
+        description: "Take upstream's published release archive and build nothing from source"
+        type: boolean
+        default: false
 
 concurrency:
   group: docker-${{ github.ref }}
@@ -23,7 +35,66 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  desktop:
+    if: ${{ !inputs.prebuilt }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      # In a container with Ubuntu 22.04; downloads SDL 3, Vulkan's headers and stb_truetype.h, each checked against a SHA-256 in the script.
+      - run: ./linux/build_desktop.sh arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-arm64
+          path: |
+            build/linux-arm64/pocketnt-desktop
+            build/linux-arm64/pntgpu
+            build/linux-arm64/pntvk
+            build/linux-src/SDL3-*/LICENSE.txt
+          retention-days: 3
+
+  programs:
+    if: ${{ !inputs.prebuilt }}
+    needs: desktop
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      POCKETNT_REQUIRE_ARM64EC: 1
+    steps:
+      - uses: actions/checkout@v4
+      # The same tools, versions and checksum as upstream's build.yml.
+      - name: Install Ninja, Zig, llvm-mingw and the Android NDK
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq ninja-build
+          pip install --break-system-packages ziglang==0.17.0 || pip install --break-system-packages ziglang
+          printf '#!/bin/sh\nexec python3 -m ziglang "$@"\n' | sudo tee /usr/local/bin/zig >/dev/null
+          sudo chmod +x /usr/local/bin/zig && zig version
+          curl -fLsS -o /tmp/llvm-mingw.tar.xz https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64.tar.xz
+          echo "7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be  /tmp/llvm-mingw.tar.xz" | sha256sum -c -
+          sudo mkdir -p /opt/llvm-mingw && sudo tar -xJf /tmp/llvm-mingw.tar.xz -C /opt/llvm-mingw --strip-components=1 && rm /tmp/llvm-mingw.tar.xz
+          echo "/opt/llvm-mingw/bin" >> "$GITHUB_PATH"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865" >/dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
+          pip list 2>/dev/null | grep -i ziglang
+      - name: The kernel
+        run: ./scripts/build_kernel.sh
+      - name: The shell and the drivers that go into Windows
+        run: ./scripts/build_shell.sh && ./scripts/build_driver.sh
+      - uses: actions/download-artifact@v4
+        with: {name: desktop-arm64, path: build}
+      - name: Pack it for Linux
+        run: |
+          ./scripts/pack_linux.sh
+          cd build && sha256sum PocketNT-*-linux-arm64.tar.gz && tar -tzvf PocketNT-*-linux-arm64.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-arm64-archive
+          path: build/PocketNT-*-linux-arm64.tar.gz
+          retention-days: 14
+
+  image:
+    needs: programs
+    if: ${{ always() && (needs.programs.result == 'success' || needs.programs.result == 'skipped') }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     permissions:
@@ -35,6 +106,14 @@ jobs:
         run: |
           for f in docker/entrypoint.sh scripts/a1-host-memory.sh scripts/a1-machines.sh; do bash -n "$f"; done
           python3 -m py_compile docker/measure.py docker/vnc_host.py
+      - uses: actions/download-artifact@v4
+        if: needs.programs.result == 'success'
+        with: {name: linux-arm64-archive, path: dist}
+      - name: Where the archive is from
+        run: |
+          if ls dist/PocketNT-*-linux-arm64.tar.gz >/dev/null 2>&1; then
+            echo "commit ${{ github.sha }}, run ${{ github.run_id }}, sha256 $(sha256sum dist/PocketNT-*-linux-arm64.tar.gz | cut -c1-64)" | tee dist/ORIGIN
+          else echo "no archive in dist/: the Dockerfile downloads upstream's release"; fi
       - uses: docker/setup-buildx-action@v3
       - name: Log in to GHCR
         if: github.event_name != 'pull_request'
@@ -73,4 +152,4 @@ jobs:
           docker pull -q "$image"
           found=$(docker run --rm --entrypoint sh "$image" -c "find / -xdev \( -iname '*.exe' -o -iname '*.dll' -o -iname '*.esd' -o -iname '*.wim' -o -iname '*.sys' -o -iname '*.mui' \) 2>/dev/null | grep -v '^/opt/pocketnt/windows\(32\)\?/pnt[a-z0-9]*\.\(dll\|exe\)$' || true")
           if [ -n "$found" ]; then echo "unexpected files:"; echo "$found"; exit 1; fi
-          docker run --rm --entrypoint sh "$image" -c '/opt/pocketnt/pocketnt-desktop --version; ls /opt/pocketnt/windows'
+          docker run --rm --entrypoint sh "$image" -c 'cat /opt/pocketnt/ORIGIN; /opt/pocketnt/pocketnt-desktop --version; ls -l /opt/pocketnt /opt/pocketnt/windows /opt/pocketnt/windows32'
