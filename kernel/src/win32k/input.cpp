@@ -15,6 +15,7 @@
 #include "../log.hpp"
 #include "../nls.hpp"
 #include "../syscall.hpp"
+#include "../vm.hpp"
 #include "draw.hpp"
 #include "keyboard.hpp"
 #include "window.hpp"
@@ -278,6 +279,29 @@ NTSYS(NtUserActivateKeyboardLayout) {
     if (w && w != desktop() && w->tid == tid) send_message(c, w, 0x51 /*WM_INPUTLANGCHANGE*/, layout_charset(next), layout_handle_of(next));
     return old;
 }
+
+// PROBE (test branch only): what user32 passes.
+static void probe_args(Call& c, const char* name, int count) {
+    AddressSpace& as = AddressSpace::get();
+    for (int i = 0; i < count; ++i) {
+        const u64 a = c.arg(i);
+        logf("[probe] %s arg%d = %llx\n", name, i, static_cast<unsigned long long>(a));
+        if (a > 0x10000 && as.readable(a, 64)) {
+            const u64* q = gp<u64>(a);
+            logf("[probe]   -> %llx %llx %llx %llx %llx %llx %llx %llx\n", (unsigned long long)q[0], (unsigned long long)q[1], (unsigned long long)q[2],
+                 (unsigned long long)q[3], (unsigned long long)q[4], (unsigned long long)q[5], (unsigned long long)q[6], (unsigned long long)q[7]);
+            const u16 len = *gp<u16>(a);
+            const u64 buf = q[1];
+            if (len && len < 200 && buf > 0x10000 && as.readable(buf, len)) {
+                std::u16string t(gp<char16_t>(buf), len / 2);
+                logf("[probe]   string: %s\n", narrow(t).c_str());
+            }
+        }
+    }
+}
+NTSYS(NtUserLoadKeyboardLayoutEx) { probe_args(c, "LoadKeyboardLayoutEx", 10); return 0; }
+NTSYS(NtUserUnloadKeyboardLayout) { probe_args(c, "UnloadKeyboardLayout", 4); return 0; }
+NTSYS(NtUserSetImeHotKey) { probe_args(c, "SetImeHotKey", 5); return 0; }
 
 // NtUserGetKeyboardType(type): 0 enhanced 101/102-key (4), 1 subtype (0), 2 function keys (12)
 NTSYS(NtUserGetKeyboardType) {
