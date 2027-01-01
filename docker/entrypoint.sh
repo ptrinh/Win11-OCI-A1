@@ -63,6 +63,7 @@ default A1_RESIZE scale scale             # noVNC: scale (the picture is scaled)
 default A1_EDGE 1 1                       # Microsoft Edge is installed with Windows: 750 MB
 default A1_LANGUAGE en en
 default A1_UPDATES 0 0                    # x11: 1 has pocketnt-desktop ask GitHub once a day for a new PocketNT
+default A1_LEGACY 0 0                     # 1: programs for MS-DOS and 16-bit Windows start in emulators that are downloaded for it (README, "Old programs")
 
 case $A1_RESOLUTION in *x*) ;; *) say "A1_RESOLUTION must be WIDTHxHEIGHT"; exit 2 ;; esac
 case $A1_VIEWER in direct | x11) ;; *) say "A1_VIEWER must be direct or x11"; exit 2 ;; esac
@@ -154,6 +155,77 @@ if [ "$(cat "$applied" 2>/dev/null)" != "$want" ]; then
     # Windows that starts right after such a command was seen not to come up (docs/oci-a1.md): its processes are let go first.
     for _ in $(seq 50); do pgrep -x 'pocketnt|zygote|exe' >/dev/null || break; sleep 0.2; done
     sleep 2
+fi
+
+# ---- A1_LEGACY=1: programs for MS-DOS and 16-bit Windows ----
+# 64-bit Windows runs neither, and has no setting that hands a program for MS-DOS to another program. PocketNT's kernel
+# has one (POCKETNT_DOS, POCKETNT_WIN16: the program that is started in place of such a one, with its path and arguments).
+# Here the emulators are fetched from their authors' own releases, each checked against the SHA-256 below, and unpacked
+# into C:\legacy; nothing of them is in the image or in this repository. Both are free software under the GPL, version 2
+# (their LICENSE and COPYING files are beside them). The 16-bit emulator is a 32-bit program and needs Microsoft's Visual
+# C++ runtime for x86, which Windows 11 does not bring: it is fetched from Microsoft's server and installed by its own
+# installer, under Microsoft's license terms for it.
+OTVDM_URL=https://github.com/otya128/winevdm/releases/download/v0.9.0/otvdm-v0.9.0.zip
+OTVDM_SHA=842b11aed5fa81f3e1d4272e0ee7d37f1a5a8f936de825309dda672835e16fd4
+DOSBOX_BASE=https://github.com/joncampbell123/dosbox-x/releases/download/dosbox-x-v2026.12.01
+case $(uname -m) in
+    aarch64) DOSBOX_ZIP=dosbox-x-vsbuild-arm64-2026.12.01-portable.zip DOSBOX_DIR=bin/ARM64/Release
+             DOSBOX_SHA=8ed5f7eb6be8eeb6a1d38e1d77263e5374cc07f0ba674d2ccd45e9ff8ab0658d ;;
+    *)       DOSBOX_ZIP=dosbox-x-vsbuild-win64-2026.12.01-portable.zip DOSBOX_DIR=bin/x64/Release
+             DOSBOX_SHA=631ec7d088e60695bedf567b02d586fc0d8217b6b144588a3992064200141ab6 ;;
+esac
+VCREDIST_URL=https://download.visualstudio.microsoft.com/download/pr/ced55bd0-7b56-4221-832d-ba87f2f40e8c/0C09F2611660441084CE0DF425C51C11E147E6447963C3690F97E0B25C55ED64/VC_redist.x86.exe
+VCREDIST_SHA=0c09f2611660441084ce0df425c51c11e147e6447963c3690f97e0b25c55ed64
+fetch() { # URL SHA-256 FILE
+    curl -fsSL --retry 3 -o "$3.part" "$1" && echo "$2  $3.part" | sha256sum -c --status && mv "$3.part" "$3" && return 0
+    rm -f "$3.part"
+    say "A1_LEGACY: $1 was not fetched, or is not the file that was expected"
+    return 1
+}
+unpack() { # ZIP FOLDER-IN-IT TARGET: the files of that folder, and the licence files at the top of the archive
+    python3 -c '
+import os, sys, zipfile
+archive, inside, target = sys.argv[1:4]
+with zipfile.ZipFile(archive) as z:
+    for name in z.namelist():
+        if name.endswith("/"):
+            continue
+        if name.startswith(inside + "/"):
+            to = name[len(inside) + 1:]
+        elif "/" not in name:
+            to = name
+        else:
+            continue
+        path = os.path.join(target, to)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(z.read(name))
+' "$@"
+}
+if [ "$A1_LEGACY" = 1 ]; then
+    legacy=$ROOT/legacy
+    mkdir -p "$legacy"
+    if [ ! -f "$legacy/otvdm/otvdmw.exe" ] && fetch $OTVDM_URL $OTVDM_SHA "$legacy/otvdm.zip"; then
+        rm -rf "$legacy/otvdm.new"
+        unpack "$legacy/otvdm.zip" otvdm-v0.9.0 "$legacy/otvdm.new" && mv "$legacy/otvdm.new" "$legacy/otvdm" && say "A1_LEGACY: otvdm 0.9.0 (16-bit Windows) is in C:\\legacy\\otvdm"
+        rm -f "$legacy/otvdm.zip"
+    fi
+    if [ ! -f "$legacy/dosbox-x/dosbox-x.exe" ] && fetch $DOSBOX_BASE/$DOSBOX_ZIP $DOSBOX_SHA "$legacy/dosbox-x.zip"; then
+        rm -rf "$legacy/dosbox-x.new"
+        unpack "$legacy/dosbox-x.zip" $DOSBOX_DIR "$legacy/dosbox-x.new" && mv "$legacy/dosbox-x.new" "$legacy/dosbox-x" && say "A1_LEGACY: DOSBox-X 2026.12.01 (MS-DOS) is in C:\\legacy\\dosbox-x"
+        rm -f "$legacy/dosbox-x.zip"
+    fi
+    if [ -f "$legacy/otvdm/otvdmw.exe" ] && [ ! -f "$ROOT/Windows/SysWOW64/vcruntime140.dll" ] && fetch $VCREDIST_URL $VCREDIST_SHA "$legacy/VC_redist.x86.exe"; then
+        say "A1_LEGACY: installing Microsoft's Visual C++ runtime for x86 (Microsoft's license terms apply to it)"
+        POCKETNT_GPU=0 timeout 600 $HERE/pocketnt --root "$ROOT" 'C:\legacy\VC_redist.x86.exe' /install /quiet /norestart </dev/null >/dev/null 2>>"$DATA/state/a1-reg.log"
+        [ -f "$ROOT/Windows/SysWOW64/vcruntime140.dll" ] || say "A1_LEGACY: the runtime was not installed; start C:\\legacy\\VC_redist.x86.exe in Windows"
+        for _ in $(seq 50); do pgrep -x 'pocketnt|zygote|exe' >/dev/null || break; sleep 0.2; done
+        sleep 2
+    fi
+    # What the kernel starts in place of such a program; a value that is set already stays.
+    [ -f "$legacy/otvdm/otvdmw.exe" ] && : "${POCKETNT_WIN16:=C:\\legacy\\otvdm\\otvdmw.exe}" && export POCKETNT_WIN16
+    [ -f "$legacy/dosbox-x/dosbox-x.exe" ] && : "${POCKETNT_DOS:=C:\\legacy\\dosbox-x\\dosbox-x.exe -fastlaunch}" && export POCKETNT_DOS
+    say "A1_LEGACY: 16-bit Windows: ${POCKETNT_WIN16:-nothing}; MS-DOS: ${POCKETNT_DOS:-nothing}"
 fi
 
 # ---- the viewer for browsers: noVNC, which speaks to the VNC server through websockify ----
