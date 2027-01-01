@@ -1,16 +1,18 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Builds the container image for linux/arm64 and publishes it to ghcr.io/<owner>/<repository, lower case>:
-# "latest" from main, the branch's name from claude/** branches and manual runs, and tags a1-*.
+# Builds the container image for linux/arm64 and linux/amd64, each on a runner of its own processor (no
+# emulation), and publishes both under one name at ghcr.io/<owner>/<repository, lower case>: "latest" from
+# main, the branch's name from claude/** branches and manual runs, and tags a1-*.
 #
 # The kernel layer in the image is built here from the source in this repository, the way upstream's own
-# workflow (build.yml, jobs "desktop" and "apk") builds its release archive for Linux on ARM64:
-#   desktop   the program with the window, the sound and the GPU's host (linux/build_desktop.sh), on an ARM64 runner
-#   programs  the kernel (CMake with the Android NDK: static programs that need nothing of Android), the shell and
-#             the drivers that go into Windows (zig and llvm-mingw), packed by scripts/pack_linux.sh
-#   image     the container image from that archive
-# A manual run with "prebuilt" takes upstream's published release instead (version and checksum in the Dockerfile).
-# No file of Windows is in the image either way.
+# workflow (build.yml, jobs "desktop" and "apk") builds its release archives for Linux:
+#   desktop   the program with the window, the sound and the GPU's host (linux/build_desktop.sh), for each processor
+#   programs  the kernel for each processor (CMake with the Android NDK: static programs that need nothing of
+#             Android), the shell and the drivers that go into Windows (zig and llvm-mingw), packed by scripts/pack_linux.sh
+#   image     the container image for each processor from its archive, and what can be tried without Windows
+#   manifest  the two images under one name
+# A manual run with "prebuilt" takes upstream's published releases instead (version and checksums in the Dockerfile).
+# No file of Windows is in the image either way, and none is downloaded here.
 name: Docker
 
 on:
@@ -37,19 +39,25 @@ permissions:
 jobs:
   desktop:
     if: ${{ !inputs.prebuilt }}
-    runs-on: ubuntu-24.04-arm
+    strategy:
+      matrix:
+        include:
+          - {cpu: arm64, computer: ubuntu-24.04-arm}
+          - {cpu: x64, computer: ubuntu-24.04}
+    name: desktop (${{ matrix.cpu }})
+    runs-on: ${{ matrix.computer }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       # In a container with Ubuntu 22.04; downloads SDL 3, Vulkan's headers and stb_truetype.h, each checked against a SHA-256 in the script.
-      - run: ./linux/build_desktop.sh arm64
+      - run: ./linux/build_desktop.sh ${{ matrix.cpu }}
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop-arm64
+          name: desktop-${{ matrix.cpu }}
           path: |
-            build/linux-arm64/pocketnt-desktop
-            build/linux-arm64/pntgpu
-            build/linux-arm64/pntvk
+            build/linux-${{ matrix.cpu }}/pocketnt-desktop
+            build/linux-${{ matrix.cpu }}/pntgpu
+            build/linux-${{ matrix.cpu }}/pntvk
             build/linux-src/SDL3-*/LICENSE.txt
           retention-days: 3
 
@@ -57,7 +65,7 @@ jobs:
     if: ${{ !inputs.prebuilt }}
     needs: desktop
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       POCKETNT_REQUIRE_ARM64EC: 1
     steps:
@@ -76,26 +84,40 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;29.0.14206865" >/dev/null
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
           pip list 2>/dev/null | grep -i ziglang
-      - name: The kernel
+      - name: The kernel for ARM64
         run: ./scripts/build_kernel.sh
+      - name: The kernel for x64
+        run: CPU=x64 ./scripts/build_kernel.sh
       - name: The shell and the drivers that go into Windows
         run: ./scripts/build_shell.sh && ./scripts/build_driver.sh
       - uses: actions/download-artifact@v4
-        with: {name: desktop-arm64, path: build}
+        with: {pattern: desktop-*, path: build, merge-multiple: true}
       - name: Pack it for Linux
         run: |
-          ./scripts/pack_linux.sh
-          cd build && sha256sum PocketNT-*-linux-arm64.tar.gz && tar -tzvf PocketNT-*-linux-arm64.tar.gz
+          ./scripts/pack_linux.sh && ./scripts/pack_linux.sh x64
+          cd build && sha256sum PocketNT-*-linux-*.tar.gz && for a in PocketNT-*-linux-*.tar.gz; do tar -tzvf $a; done
       - uses: actions/upload-artifact@v4
         with:
           name: linux-arm64-archive
           path: build/PocketNT-*-linux-arm64.tar.gz
           retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x64-archive
+          path: build/PocketNT-*-linux-x64.tar.gz
+          retention-days: 14
 
   image:
     needs: programs
     if: ${{ always() && (needs.programs.result == 'success' || needs.programs.result == 'skipped') }}
-    runs-on: ubuntu-24.04-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {cpu: arm64, platform: linux/arm64, computer: ubuntu-24.04-arm}
+          - {cpu: x64, platform: linux/amd64, computer: ubuntu-24.04}
+    name: image (${{ matrix.cpu }})
+    runs-on: ${{ matrix.computer }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -108,16 +130,84 @@ jobs:
           python3 -m py_compile docker/measure.py docker/vnc_host.py
       - uses: actions/download-artifact@v4
         if: needs.programs.result == 'success'
-        with: {name: linux-arm64-archive, path: dist}
+        with: {name: 'linux-${{ matrix.cpu }}-archive', path: dist}
       - name: Where the archive is from
         run: |
-          if ls dist/PocketNT-*-linux-arm64.tar.gz >/dev/null 2>&1; then
-            echo "commit ${{ github.sha }}, run ${{ github.run_id }}, sha256 $(sha256sum dist/PocketNT-*-linux-arm64.tar.gz | cut -c1-64)" | tee dist/ORIGIN
+          if ls dist/PocketNT-*-linux-${{ matrix.cpu }}.tar.gz >/dev/null 2>&1; then
+            echo "commit ${{ github.sha }}, run ${{ github.run_id }}, sha256 $(sha256sum dist/PocketNT-*-linux-${{ matrix.cpu }}.tar.gz | cut -c1-64)" | tee dist/ORIGIN
           else echo "no archive in dist/: the Dockerfile downloads upstream's release"; fi
       - uses: docker/setup-buildx-action@v3
+      - name: Build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: local/win11-oci-a1:test
+          cache-from: type=gha,scope=docker-${{ matrix.cpu }}
+          cache-to: ${{ github.event_name != 'pull_request' && format('type=gha,mode=max,scope=docker-{0}', matrix.cpu) || '' }}
+      # Only upstream's own files for Windows (pnt*.dll, pntshell.exe, and the Vulkan driver's pntvk.json) may be there.
+      - name: No Windows files in the image
+        run: |
+          image=local/win11-oci-a1:test
+          found=$(docker run --rm --entrypoint sh "$image" -c "find / -xdev \( -iname '*.exe' -o -iname '*.dll' -o -iname '*.esd' -o -iname '*.wim' -o -iname '*.sys' -o -iname '*.mui' \) 2>/dev/null | grep -v '^/opt/pocketnt/windows\(32\)\?/pnt[a-z0-9]*\.\(dll\|exe\)$' || true")
+          if [ -n "$found" ]; then echo "unexpected files:"; echo "$found"; exit 1; fi
+          docker run --rm --entrypoint sh "$image" -c 'cat /opt/pocketnt/ORIGIN; uname -m; ls -l /opt/pocketnt /opt/pocketnt/windows /opt/pocketnt/windows32'
+      # What can be tried without Windows. Windows is not downloaded here: that needs a person who has a license and accepts Microsoft's terms.
+      - name: It starts as far as it can without Windows
+        run: |
+          image=local/win11-oci-a1:test
+          docker run --rm --entrypoint sh "$image" -c '/opt/pocketnt/pocketnt-desktop --version && /opt/pocketnt/pocketnt --help | head -5; file -L /opt/pocketnt/pocketnt 2>/dev/null || true'
+          docker run --rm --entrypoint python3 "$image" -c 'import sys; sys.path.insert(0, "/opt/a1"); import vnc_host, measure; print("the VNC host and the measuring tool load")'
+          out=$(docker run --rm "$image" 2>&1) && { echo "the entrypoint should have ended with an error"; exit 1; } || true
+          echo "$out"
+          grep -q "No Windows is installed" <<< "$out"
+          grep -q "ACCEPT_MICROSOFT_LICENSE=yes" <<< "$out"
       - name: Log in to GHCR
         if: github.event_name != 'pull_request'
         uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Image name
+        id: name
+        run: echo "image=ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+      - name: Push by digest
+        if: github.event_name != 'pull_request'
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+          outputs: type=image,name=${{ steps.name.outputs.image }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=docker-${{ matrix.cpu }}
+      - name: Keep the digest
+        if: github.event_name != 'pull_request'
+        run: |
+          mkdir -p digests && touch "digests/$(echo '${{ steps.push.outputs.digest }}' | cut -d: -f2)"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
+        with:
+          name: digest-${{ matrix.cpu }}
+          path: digests/*
+          retention-days: 1
+
+  manifest:
+    needs: image
+    if: ${{ always() && needs.image.result == 'success' && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {pattern: digest-*, path: digests, merge-multiple: true}
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -134,22 +224,8 @@ jobs:
             type=ref,event=branch,enable=${{ github.ref_name != github.event.repository.default_branch }}
             type=ref,event=tag
             type=sha,prefix=sha-
-      - name: Build and push
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          platforms: linux/arm64
-          push: ${{ github.event_name != 'pull_request' }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=docker-arm64
-          cache-to: ${{ github.event_name != 'pull_request' && 'type=gha,mode=max,scope=docker-arm64' || '' }}
-      # The image must hold nothing of Windows: only PocketNT's own files for Windows (pnt*.dll, pntshell.exe) may be PE files.
-      - name: No Windows files in the image
-        if: github.event_name != 'pull_request'
+      - name: One name for both processors
         run: |
-          image=$(echo "${{ steps.meta.outputs.tags }}" | head -1)
-          docker pull -q "$image"
-          found=$(docker run --rm --entrypoint sh "$image" -c "find / -xdev \( -iname '*.exe' -o -iname '*.dll' -o -iname '*.esd' -o -iname '*.wim' -o -iname '*.sys' -o -iname '*.mui' \) 2>/dev/null | grep -v '^/opt/pocketnt/windows\(32\)\?/pnt[a-z0-9]*\.\(dll\|exe\)$' || true")
-          if [ -n "$found" ]; then echo "unexpected files:"; echo "$found"; exit 1; fi
-          docker run --rm --entrypoint sh "$image" -c 'cat /opt/pocketnt/ORIGIN; /opt/pocketnt/pocketnt-desktop --version; ls -l /opt/pocketnt /opt/pocketnt/windows /opt/pocketnt/windows32'
+          image=ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')
+          docker buildx imagetools create $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") $(cd digests && printf "$image@sha256:%s " *)
+          docker buildx imagetools inspect "$(jq -r '.tags[0]' <<< "$DOCKER_METADATA_OUTPUT_JSON")"
