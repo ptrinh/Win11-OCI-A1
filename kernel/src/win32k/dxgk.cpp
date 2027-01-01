@@ -1410,6 +1410,21 @@ NTSYS(NtGdiDdDDIGetScanLine) {
     return st::SUCCESS;
 }
 
+// D3DKMT_QUERYCLOCKCALIBRATION {hAdapter, node, physical adapter, DXGK_GPUCLOCKDATA {frequency, GPU's counter, processor's
+// counter, flags} @0xC, packed}: Direct3D 12 asks it for ID3D12CommandQueue::GetTimestampFrequency and GetClockCalibration,
+// and programs that measure how long the GPU takes, as wgpu's, end where these fail. Direct3D 12 is drawn by WARP, whose
+// timestamp queries give the processor's performance counter: the GPU's clock is that counter.
+NTSYS(NtGdiDdDDIQueryClockCalibration) {
+    u64 p = c.arg(0);
+    if (!p || !is_adapter(*gp<u32>(p))) return st::INVALID_PARAMETER;
+    const u64 now = performance_counter();
+    *gp<u64>(p + 0xC) = performance_frequency();
+    *gp<u64>(p + 0x14) = now;
+    *gp<u64>(p + 0x1C) = now;
+    *gp<u32>(p + 0x24) = 0;
+    return st::SUCCESS;
+}
+
 // D3DKMT_WAITFORVERTICALBLANKEVENT {hAdapter, hDevice, source}: browsers begin a picture when this returns. Where it
 // fails they sleep instead, after the work is done, and miss every other picture.
 NTSYS(NtGdiDdDDIWaitForVerticalBlankEvent) {

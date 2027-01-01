@@ -140,9 +140,47 @@ static int direct3d12() {
             return 1;
         }
     }
+    const unsigned long long drawn = fence->GetCompletedValue();
+    // The queue's clock: its timestamps count at the frequency it says, and the calibration says when one was, by the
+    // processor's counter.
+    UINT64 hz = 0, gpu_then = 0, cpu_then = 0;
+    LARGE_INTEGER before, after, counter_hz;
+    CK(q->GetTimestampFrequency(&hz));
+    QueryPerformanceFrequency(&counter_hz);
+    QueryPerformanceCounter(&before);
+    CK(q->GetClockCalibration(&gpu_then, &cpu_then));
+    QueryPerformanceCounter(&after);
+    ID3D12QueryHeap* stamps;
+    D3D12_QUERY_HEAP_DESC sh = {D3D12_QUERY_HEAP_TYPE_TIMESTAMP, 2, 0};
+    CK(d->CreateQueryHeap(&sh, IID_PPV_ARGS(&stamps)));
+    D3D12_RESOURCE_DESC td = {D3D12_RESOURCE_DIMENSION_BUFFER, 0, 16, 1, 1, 1, DXGI_FORMAT_UNKNOWN, {1, 0}, D3D12_TEXTURE_LAYOUT_ROW_MAJOR};
+    ID3D12Resource* times;
+    CK(d->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&times)));
+    for (int n = 0; n < 2; ++n) {
+        CK(al->Reset());
+        CK(l->Reset(al, nullptr));
+        l->EndQuery(stamps, D3D12_QUERY_TYPE_TIMESTAMP, n);
+        if (n) l->ResolveQueryData(stamps, D3D12_QUERY_TYPE_TIMESTAMP, 0, 2, times, 0);
+        CK(l->Close());
+        ID3D12CommandList* lists[] = {l};
+        q->ExecuteCommandLists(1, lists);
+        CK(q->Signal(fence, frames + 1 + n));
+        CK(fence->SetEventOnCompletion(frames + 1 + n, done));
+        if (WaitForSingleObject(done, 10000)) return printf("  the timestamps are not done\n"), 1;
+        if (!n) Sleep(200);
+    }
+    UINT64* t;
+    CK(times->Map(0, nullptr, (void**)&t));
+    const double apart = hz ? double(t[1] - t[0]) / double(hz) : 0;
+    // The first timestamp was taken just after the calibration: both clocks say so.
+    const double by_queue = hz ? double(INT64(t[0] - gpu_then)) / double(hz) : -1, by_counter = double(after.QuadPart - INT64(cpu_then)) / double(counter_hz.QuadPart);
+    printf("  timestamps 200 ms apart: %s\n", apart >= 0.19 && apart < 2 ? "that far" : "NOT THAT FAR");
+    printf("  calibration: %s, %s\n", INT64(cpu_then) >= before.QuadPart && INT64(cpu_then) <= after.QuadPart ? "at the time of the call" : "AT ANOTHER TIME",
+           by_queue > -0.05 && by_queue < 2 && by_counter < 0.05 ? "the timestamps go on from it" : "THE TIMESTAMPS ARE ELSEWHERE");
+
     DWORD* p;
     CK(back->Map(0, nullptr, (void**)&p));
-    printf("  %llu frames; read back %08lx %08lx %08lx\n", (unsigned long long)fence->GetCompletedValue(), p[60 * 320 + 80], p[60 * 320 + 240], p[180 * 320 + 80]);
+    printf("  %llu frames; read back %08lx %08lx %08lx\n", drawn, p[60 * 320 + 80], p[60 * 320 + 240], p[180 * 320 + 80]);
     look(h, 80, 60);
     look(h, 240, 60);
     look(h, 80, 180);
