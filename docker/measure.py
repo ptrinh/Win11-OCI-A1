@@ -4,6 +4,7 @@
 
   measure.py snapshot                      processes, memory of the cgroup, disk
   measure.py idle [SECONDS]                processor time of the cgroup and of each program while nothing is touched
+  measure.py quiet [SECONDS]               the same with no viewer connected
   measure.py drag X1 Y1 X2 Y2 [SECONDS]    holds the left button at X1,Y1 and moves to X2,Y2 and back, 60 steps a second;
                                            counts the frames a VNC viewer is sent meanwhile
   measure.py wheel X Y [SECONDS]           turns the wheel at X,Y, 20 notches a second, down then up
@@ -93,7 +94,8 @@ class Viewer(threading.Thread):
 
     def __init__(self, port=5900, encoding=16):
         super().__init__(daemon=True)
-        self.picture = None
+        self.picture = self.canvas = None
+        self.covered = 0
         self.frames = self.bytes = self.pixels = 0
         self.running = True
         s = self.s = socket.create_connection(("127.0.0.1", port))
@@ -101,9 +103,13 @@ class Viewer(threading.Thread):
         self.get(12)
         s.sendall(b"RFB 003.008\n")
         kinds = self.get(self.get(1)[0])
-        if 1 not in kinds:
-            raise SystemExit("the VNC server asks for a password (A1_VNC_PASSWORD): measure without one")
-        s.sendall(b"\x01")
+        if 1 in kinds:
+            s.sendall(b"\x01")
+        else:  # VncAuth, with the password in A1_VNC_PASSWORD of this command
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            from vnc_host import vnc_auth_response
+            s.sendall(b"\x02")
+            s.sendall(vnc_auth_response(os.environ.get("A1_VNC_PASSWORD", ""), self.get(16)))
         if struct.unpack(">I", self.get(4))[0]:
             raise SystemExit("the VNC server refused")
         s.sendall(b"\x01")
@@ -159,8 +165,14 @@ class Viewer(threading.Thread):
                             area += w * h
                         elif enc == 0:
                             data = self.get(w * h * 4)
-                            if (x, y, w, h) == (0, 0, self.w, self.h):
-                                self.picture = data
+                            if self.canvas is None or len(self.canvas) != self.w * self.h * 4:
+                                self.canvas, self.covered = bytearray(self.w * self.h * 4), 0
+                            for row in range(h):  # servers send the first picture in one piece or in several
+                                at = ((y + row) * self.w + x) * 4
+                                self.canvas[at:at + w * 4] = data[row * w * 4:(row + 1) * w * 4]
+                            self.covered += w * h
+                            if self.covered >= self.w * self.h:
+                                self.picture = bytes(self.canvas)
                             self.bytes += len(data)
                             area += w * h
                         elif enc == 7:  # Tight without JPEG: a fill, or zlib with a length
@@ -195,6 +207,8 @@ def timed(seconds, act=None, viewer=None):
     """Runs act(elapsed) until the time is over; says what the cgroup and each program used meanwhile."""
     if viewer is None:
         viewer = connect()
+    elif viewer is False:  # nobody looks
+        viewer = type("Nobody", (), {"frames": 0, "bytes": 0, "pixels": 0, "w": 1, "h": 1, "running": True})()
     time.sleep(1.5)  # the first, whole picture
     p0, c0, t0 = processes(), cgroup(), time.monotonic()
     f0, b0, x0 = viewer.frames, viewer.bytes, viewer.pixels
@@ -235,6 +249,8 @@ def main():
         snapshot()
     elif verb in ("idle", "watch"):
         timed(float(a[1]) if len(a) > 1 else 60)
+    elif verb == "quiet":
+        timed(float(a[1]) if len(a) > 1 else 60, viewer=False)
     elif verb == "shot":
         v = Viewer(encoding=0)
         v.start()
@@ -242,6 +258,7 @@ def main():
             if v.picture:
                 break
             time.sleep(0.1)
+        time.sleep(0.3)
         if not v.picture:
             raise SystemExit("no picture")
         with open(a[1], "wb") as f:

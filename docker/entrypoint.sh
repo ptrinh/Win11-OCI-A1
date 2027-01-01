@@ -19,6 +19,27 @@ say() { echo "[a1] $*"; }
 
 # ---- the profile ----
 profile=${A1_PROFILE:-a1}
+
+# A1_KSM=1: every process of this container (PocketNT's kernel, each Windows process, the VNC host) lets the host's
+# kernel merge its identical anonymous pages with any other process's, in this container or another one
+# (prctl PR_SET_MEMORY_MERGE, Linux 6.4 or later; it is inherited by fork and kept by exec, so it is set once, here).
+# It only allows it: pages are merged while the host runs KSM (scripts/a1-host-memory.sh on ksm) and not otherwise,
+# and on an older kernel the call fails and nothing changes. The a1 profile's default is 1. docs/oci-a1.md has what
+# it saved between containers and what ksmd cost.
+[ "$profile" = upstream ] || : "${A1_KSM:=1}"
+if [ "${A1_KSM:-0}" = 1 ] && [ -z "${A1_KSM_DONE:-}" ]; then
+    export A1_KSM_DONE=1
+    exec python3 -c '
+import ctypes, os, sys
+try:
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(67, 1, 0, 0, 0) != 0:  # PR_SET_MEMORY_MERGE
+        raise OSError(os.strerror(ctypes.get_errno()))
+except Exception as e:  # an older kernel, or no prctl: start as without it
+    print("[a1] A1_KSM=1: this kernel does not take PR_SET_MEMORY_MERGE (%s); pages will not be merged" % e, file=sys.stderr, flush=True)
+os.execv(sys.argv[1], sys.argv[1:])
+' "$0" "$@"
+fi
 default() { # NAME VALUE-for-a1 VALUE-for-upstream
     local name=$1 value
     if [ "$profile" = upstream ]; then value=$3; else value=$2; fi
@@ -32,7 +53,7 @@ default A1_RENDER_THREADS 2 0             # lavapipe's threads (0: one for each 
 default A1_IDLE_HIDE 1 0                  # direct: Windows composes nothing while no viewer is connected
 default A1_WALLPAPER none keep            # none: black in place of the picture
 default A1_SERVICES_OFF "" ""             # services that never start: names with spaces or commas between
-default A1_VNC_ZLIB 1 1                   # direct: the level of compression, 1 to 9
+default A1_VNC_ZLIB 1 1                   # direct: the level of compression, 1 to 9, or rle (less processor time, more bytes)
 default A1_VNC_COMPRESSION 2 2            # x11: noVNC's compression level, 0 to 9
 default A1_VNC_QUALITY 6 6                # x11: noVNC's JPEG quality, 0 to 9
 default A1_RESIZE scale scale             # noVNC: scale (the picture is scaled) or remote (Windows takes the size of the browser's window)
@@ -98,6 +119,22 @@ if [ -n "$A1_SERVICES_OFF" ] && [ -z "${POCKETNT_SERVICES:-}" ]; then
     export POCKETNT_SERVICES
 fi
 
+# ---- a machine that scripts/a1-machines.sh made from another one: an identity of its own, once ----
+# The serial number of drive C: is PocketNT's file beside the root and is drawn again when it is gone; MachineGuid is
+# Windows' value in the registry. The computer's name stays POCKETNT: PocketNT sets it at every start.
+if [ -f "$DATA/state/a1-new-identity" ]; then
+    rm -f "$ROOT.serial"
+    guid=$(cat /proc/sys/kernel/random/uuid)
+    if POCKETNT_GPU=0 $HERE/pocketnt --root "$ROOT" reg.exe add 'HKLM\SOFTWARE\Microsoft\Cryptography' /v MachineGuid /t REG_SZ /d "$guid" /f </dev/null >/dev/null 2>>"$DATA/state/a1-reg.log"; then
+        rm -f "$DATA/state/a1-new-identity"
+        say "this machine is a clone: new MachineGuid and a new serial number for drive C:"
+    else
+        say "the clone's MachineGuid was not written (see $DATA/state/a1-reg.log); it has its source's until the next start"
+    fi
+    for _ in $(seq 50); do pgrep -x 'pocketnt|zygote|exe' >/dev/null || break; sleep 0.2; done
+    sleep 2
+fi
+
 # ---- settings inside Windows, with its own reg.exe; once for each change of the setting ----
 applied=$DATA/state/a1-applied
 want="wallpaper=$A1_WALLPAPER"
@@ -111,6 +148,9 @@ if [ "$(cat "$applied" 2>/dev/null)" != "$want" ]; then
         reg add 'HKCU\Control Panel\Desktop' /v WallPaper /t REG_SZ /d '' /f || ok=1
     fi
     [ $ok = 0 ] && echo "$want" >"$applied" || say "a setting of Windows was not written (see $DATA/state/a1-reg.log)"
+    # Windows that starts right after such a command was seen not to come up (docs/oci-a1.md): its processes are let go first.
+    for _ in $(seq 50); do pgrep -x 'pocketnt|zygote|exe' >/dev/null || break; sleep 0.2; done
+    sleep 2
 fi
 
 # ---- the viewer for browsers: noVNC, which speaks to the VNC server through websockify ----
@@ -129,15 +169,23 @@ stop_all() { kill $(jobs -p) 2>/dev/null; }
 # ---- the screen ----
 if [ "$A1_VIEWER" = direct ]; then
     # docker/vnc_host.py is the display of PocketNT's kernel and the VNC server in one: no X server, no window.
-    python3 /opt/a1/vnc_host.py serve "$@" &
-    host=$!
-    trap 'say "stopping: Windows shuts down"; kill -TERM $host 2>/dev/null' TERM INT
-    wait $host
-    status=$?
-    # A signal ends "wait" at once; Windows is given its time to shut down.
-    while kill -0 $host 2>/dev/null; do
+    stopping=0
+    trap 'stopping=1; say "stopping: Windows shuts down"; kill -TERM $host 2>/dev/null' TERM INT
+    for try in 1 2 3; do
+        began=$(date +%s)
+        python3 /opt/a1/vnc_host.py serve "$@" &
+        host=$!
         wait $host
         status=$?
+        # A signal ends "wait" at once; Windows is given its time to shut down.
+        while kill -0 $host 2>/dev/null; do
+            wait $host
+            status=$?
+        done
+        # Windows that ends within seconds did not start: once more.
+        [ $stopping = 0 ] && [ $status != 0 ] && [ $(($(date +%s) - began)) -lt 30 ] && [ $try -lt 3 ] || break
+        say "Windows did not start ($status); try $((try + 1))"
+        sleep 3
     done
     say "Windows has ended ($status)"
     stop_all

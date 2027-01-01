@@ -17,7 +17,7 @@ compressed once and sent, and nothing is composed while nobody looks.
   vnc_host.py stats                counters, as JSON
 
 Settings (environment): A1_RESOLUTION, A1_FPS, A1_VNC_PORT (5900), A1_VNC_PASSWORD,
-A1_VNC_ZLIB (1: the level of compression, 1 to 9), A1_IDLE_HIDE (1: tell Windows that nobody
+A1_VNC_ZLIB (the level of compression, 1 to 9, or rle), A1_IDLE_HIDE (1: tell Windows that nobody
 looks while no viewer is connected), POCKETNT_ROOT, and all that PocketNT reads itself.
 
 Encodings, by what the viewer offers: Tight (zlib and fills, what noVNC uses), else Zlib (what
@@ -527,7 +527,10 @@ class Client:
         self.size = (0, 0)
         self.generation = -1
         self.shape = None
-        self.streams = [zlib.compressobj(int(os.environ.get("A1_VNC_ZLIB", "1"))) for _ in range(2)]
+        how = os.environ.get("A1_VNC_ZLIB", "1")
+        # "rle": only runs of equal bytes and Huffman codes, which costs less processor time and more bytes than level 1.
+        self.streams = [zlib.compressobj(1, zlib.DEFLATED, 15, 9, zlib.Z_RLE) if how == "rle" else zlib.compressobj(min(9, max(1, int(how))))
+                        for _ in range(2)]
         self.buttons = 0
         self.down = {}
         self.mods = set()
@@ -840,6 +843,9 @@ def control(windows):
                 for p in rest:
                     windows.open(p)
             elif verb == "run":
+                # Through the desktop, as Start does it: a console program then gets a window.
+                windows.run(["pntshell.exe", "run", rest[0]] + ([" ".join(rest[1:])] if rest[1:] else []))
+            elif verb == "raw":
                 windows.run(rest)
             elif verb == "end":
                 windows.end()
@@ -912,7 +918,7 @@ def main():
         return serve(a[1:])
     if a[0] == "open":
         return ask(["open"] + [os.path.realpath(p) for p in a[1:]])
-    if a[0] in ("run", "end", "shot", "stats"):
+    if a[0] in ("run", "raw", "end", "shot", "stats"):
         return ask(a)
     print(__doc__)
     return 2
