@@ -547,7 +547,9 @@ bool origin_of(int fd, const std::string& path, Origin& o) {
 }
 
 bool same_origin(const Origin& a, const Origin& b) {
-    return !std::memcmp(a.magic, b.magic, 8) && a.device == b.device && a.inode == b.inode && a.size == b.size &&
+    // Not the device: a root that is the lower layer of an overlay (a machine made from another one) has a number of its own for
+    // each overlay, and every machine would make all its images again, which then are in memory once for each.
+    return !std::memcmp(a.magic, b.magic, 8) && a.inode == b.inode && a.size == b.size &&
            a.changed_s == b.changed_s && a.changed_ns == b.changed_ns && a.path_len == b.path_len;
 }
 
@@ -559,6 +561,26 @@ std::string shared_name(const std::string& path, bool ec = ec_view()) {
     std::snprintf(name, sizeof name, "/%016llx", static_cast<unsigned long long>(h));
     return g_images + name;
 }
+
+// Images are discarded by when they were last used. The file of an image is not written for that: in an overlay it would be copied
+// into the machine's own layer, all of it. One that is older than a day has an empty file beside it instead.
+std::string used_mark(const std::string& name) { return g_images + "/used" + name.substr(name.rfind('/')); }
+
+void note_use(const std::string& name, time_t made) {
+    const time_t now = time(nullptr);
+    if (now - made < 86400) return;
+    struct stat sb;
+    const std::string mark = used_mark(name);
+    if (stat(mark.c_str(), &sb) == 0 && now - sb.st_mtime < 86400) return;
+    if (int fd = ::open(mark.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600); fd >= 0) {
+        futimens(fd, nullptr);
+        ::close(fd);
+    }
+}
+
+// Those of 64 bits, and libraries of .NET for any processor: they have a 32-bit header and no machine code, so that hardly a page
+// of theirs changes with the address.
+bool can_be_shared(const ImageInfo& img) { return img.wide || (img.il_only && !img.prefers_x86); }
 
 // The next address for an image, for good: they do not overlap until all have been given out.
 u64 new_base(u64 size) {
@@ -580,7 +602,7 @@ u64 new_base(u64 size) {
 int make_shared_image(const Section& sec, const std::string& name, Origin& o) {
     const ImageInfo& img = sec.img;
     const u64 size = align_up(img.size_of_image, kPage);
-    const bool moves = img.reloc_rva && img.reloc_size;
+    const bool moves = img.wide && img.reloc_rva && img.reloc_size;
     o.image_size = img.size_of_image;
     void* p = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (p == MAP_FAILED) return -1;
@@ -626,7 +648,7 @@ int make_shared_image(const Section& sec, const std::string& name, Origin& o) {
 }
 
 int shared_image(const Section& sec, Origin& o) {
-    if (g_images.empty() || !sec.img.wide || sec.img.size_of_image < kPage) return -1;
+    if (g_images.empty() || !can_be_shared(sec.img) || sec.img.size_of_image < kPage) return -1;
     bool installed = false;
     for (auto& d : g_installed) installed |= sec.host_path.compare(0, d.size(), d) == 0;
     if (!installed || !origin_of(sec.fd, sec.host_path, o)) return -1;
@@ -641,8 +663,7 @@ int shared_image(const Section& sec, Origin& o) {
             std::string from(there.path_len, '\0');
             if (pread(fd, from.data(), from.size(), sb.st_size - static_cast<off_t>(kPage) + sizeof there) ==
                     static_cast<ssize_t>(from.size()) && from == sec.host_path) {
-                timespec used[2] = {{0, UTIME_OMIT}, {time(nullptr), 0}};
-                futimens(fd, used);
+                note_use(name, sb.st_mtime);
                 o = there;
                 return fd;
             }
@@ -726,8 +747,9 @@ void tidy_shared_images() {
         bool good = fstat(fd, &sb) == 0 && sb.st_size > static_cast<off_t>(kPage) &&
                     pread(fd, tail, kPage, sb.st_size - static_cast<off_t>(kPage)) == static_cast<ssize_t>(kPage);
         const u64 size = good ? static_cast<u64>(sb.st_size) : 0;
-        const time_t used = good ? sb.st_mtime : 0;
+        time_t used = good ? sb.st_mtime : 0;
         ::close(fd);
+        if (stat(used_mark(path).c_str(), &sb) == 0) used = std::max<time_t>(used, sb.st_mtime);
         Origin was, is;
         std::memcpy(&was, tail, sizeof was);
         good = good && was.path_len <= kPage - sizeof was;
@@ -758,6 +780,7 @@ void images_init(const std::string& root, bool tidy) {
     if (const char* e = std::getenv("POCKETNT_SHARED_IMAGES"); e && *e == '0') return;
     g_images = root + (old_cpu() ? ".images-old-cpu" : ".images");
     if (mkdir(g_images.c_str(), 0700) != 0 && errno != EEXIST) return g_images.clear();
+    mkdir((g_images + "/used").c_str(), 0700);
     for (const char* d : {"/Windows/", "/Program Files/", "/Program Files (x86)/", "/Program Files (Arm)/",
                           "/Users/user/AppData/Local/Programs/", "/Users/user/AppData/Local/Apps/2.0/"})
         g_installed.push_back(root + d);
@@ -767,7 +790,7 @@ void images_init(const std::string& root, bool tidy) {
 static NTSTATUS map_image_impl(const std::shared_ptr<Section>& sec, u64& base, u64 zero_bits) {
     const ImageInfo& img = sec->img;
     // A 32-bit program that looks into a 64-bit file has to get it where its pointers reach.
-    const u64 below = img.wide ? zero_bits : 0;
+    const u64 below = img.wide ? zero_bits : 0xFFFFFFFF;
     Origin o;
     if (int fd = shared_image(*sec, o); fd >= 0) {
         NTSTATUS s = map_shared_image(sec, fd, o.base, base, below);
@@ -798,7 +821,7 @@ static NTSTATUS map_image_impl(const std::shared_ptr<Section>& sec, u64& base, u
         if (base) return s;  // caller asked for a fixed address
         if (!img.reloc_rva && !(img.dll_characteristics & 0x40)) return st::CONFLICTING_ADDRESSES;
         at = 0;
-        s = as.map_view(at, img.size_of_image, MEM_IMAGE, PAGE_READWRITE, -1, 0, false, sec, img.x86() ? 0x7FFFFFFF : img.wide ? below : 0xFFFFFFFF, 0, behind);
+        s = as.map_view(at, img.size_of_image, MEM_IMAGE, PAGE_READWRITE, -1, 0, false, sec, img.x86() ? 0x7FFFFFFF : below, 0, behind);
         if (!nt_success(s)) return s;
     }
     if (apart) {
