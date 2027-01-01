@@ -39,7 +39,7 @@ import zlib
 import numpy as np
 
 CONTROL = "\0a1.vnc-host"
-ENC_RAW, ENC_ZLIB, ENC_TIGHT = 0, 6, 7
+ENC_RAW, ENC_COPY_RECT, ENC_ZLIB, ENC_TIGHT = 0, 1, 6, 7
 ENC_CURSOR, ENC_DESKTOP_SIZE, ENC_EXT_DESKTOP_SIZE = -239, -223, -308
 
 # ---- keys: X11 keysym -> Windows virtual-key code, as pocketnt-desktop maps a US keyboard ----
@@ -282,6 +282,80 @@ def compact(n):
     return bytes([n & 0x7F | 0x80, (n >> 7) & 0x7F | 0x80, n >> 14])
 
 
+def longest(good, near):
+    """The longest run of true values in a row of them that holds the place "near", as (from, to)."""
+    if not good[near]:
+        return 0, 0
+    before, after = np.flatnonzero(~good[:near]), np.flatnonzero(~good[near:])
+    return (int(before[-1]) + 1 if before.size else 0), near + (int(after[0]) if after.size else len(good) - near)
+
+
+def changed_box(old, new):
+    """The box (x, y, w, h) around what differs between two pictures of the same size, or None."""
+    differs = old != new
+    rows = np.flatnonzero(differs.any(1))
+    if not rows.size:
+        return None
+    top, bottom = int(rows[0]), int(rows[-1]) + 1
+    columns = np.flatnonzero(differs[top:bottom].any(0))
+    return int(columns[0]), top, int(columns[-1]) + 1 - int(columns[0]), bottom - top
+
+
+def alike(old, new, dx, dy):
+    """How much of a picture, by a sample of its pixels, shows what the old one had dx, dy away: 0 to 1."""
+    h, w = new.shape
+    x0, x1, y0, y1 = max(0, dx), min(w, w + dx), max(0, dy), min(h, h + dy)
+    if x1 - x0 < 64 or y1 - y0 < 32:
+        return 0
+    return float(np.count_nonzero(new[y0:y1:9, x0:x1:7] == old[y0 - dy:y1 - dy:9, x0 - dx:x1 - dx:7])) / (((y1 - y0 + 8) // 9) * ((x1 - x0 + 6) // 7))
+
+
+def same_moved(old, new, dx, dy):
+    """The box (x, y, w, h) of the new picture that shows what the old one had dx, dy away, around the middle; or None."""
+    h, w = new.shape
+    x0, x1, y0, y1 = max(0, dx), min(w, w + dx), max(0, dy), min(h, h + dy)
+    if x1 - x0 < 64 or y1 - y0 < 32:
+        return None
+    a, b = new[y0:y1, x0:x1], old[y0 - dy:y1 - dy, x0 - dx:x1 - dx]
+    mx, my = (x1 - x0) // 2, (y1 - y0) // 2
+    if not np.array_equal(a[my - 8:my + 8, mx - 16:mx + 16], b[my - 8:my + 8, mx - 16:mx + 16]):
+        return None
+    same = a == b
+    # First the columns that are the same in the rows around the middle, then the rows that are the same in all of those, then
+    # the columns again for all of these rows.
+    left, right = longest(same[my - 8:my + 8].all(0), mx)
+    top, bottom = longest(same[:, left:right].all(1), my)
+    left, right = longest(same[top:bottom].all(0), mx)
+    if (right - left) * (bottom - top) < 16384:
+        return None
+    return x0 + left, y0 + top, right - left, bottom - top
+
+
+_WEIGHTS = np.random.default_rng(1).integers(1, 1 << 31, 64, np.uint32) * np.uint32(2) + np.uint32(1)
+
+
+def scrolled(old, new):
+    """By how many rows the middle of a picture moved up (negative) or down; 0: it did not."""
+    h, w = new.shape
+    if w < 192 or h < 96:
+        return 0
+    at = w // 2 - 32
+    a = (old[:, at:at + 64] * _WEIGHTS).sum(1, dtype=np.uint32).tolist()
+    b = (new[:, at:at + 64] * _WEIGHTS).sum(1, dtype=np.uint32).tolist()
+    where = {}
+    for i, v in enumerate(a):
+        where[v] = -1 if v in where else i   # only rows that are there once say where they went
+    votes = {}
+    for i, v in enumerate(b):
+        was = where.get(v, -1)
+        if was >= 0:
+            votes[i - was] = votes.get(i - was, 0) + 1
+    if not votes:
+        return 0
+    best = max(votes, key=votes.get)
+    return best if votes[best] >= 8 else 0
+
+
 def unite(rects, limit=6):
     """Rectangles (x, y, w, h) without those inside others; one box around all when there are many."""
     if len(rects) <= 1:
@@ -332,6 +406,9 @@ class Windows:
         self.memory = None
         self.stats = {"frames": 0, "pixels": 0, "updates": 0, "bytes": 0, "started": time.time()}
         self.last_given = 0.0
+        self.points = []              # where the pointer was lately: what is dragged moves as it does
+        self.dragged = (0, 0)
+        self.copies = os.environ.get("A1_VNC_COPY", "1") == "1"
 
     # -- start --
     def begin(self):
@@ -456,6 +533,7 @@ class Windows:
         with self.lock:
             self.memory, self.view = memory, view
             self.shadow = view.copy()
+            self.view32, self.shadow32 = (a.view(np.uint32)[:, :, 0] for a in (view, self.shadow))   # a pixel as one number
             self.size = (w, h)
             self.generation += 1
             self.lock.notify_all()
@@ -473,17 +551,24 @@ class Windows:
             w, h = min(w, sw - x), min(h, sh - y)
             if w > 0 and h > 0 and self.shadow is not None:
                 with self.lock:
-                    self.shadow[y:y + h, x:x + w] = self.view[y:y + h, x:x + w]
                     self.stats["frames"] += 1
                     self.stats["pixels"] += w * h
-                for c in list(self.clients):
-                    c.damage((x, y, w, h))
+                    copy, rects = self.what_changed(x, y, w, h)
+                    self.shadow32[y:y + h, x:x + w] = self.view32[y:y + h, x:x + w]
+                    if copy or rects:   # with the lock: a viewer's picture is the shadow of some moment, or a copy in it would go wrong
+                        for c in list(self.clients):
+                            c.damage(copy, rects)
             # The next picture is composed once this one was taken: so many a second, and no more.
             wait = self.last_given + 1 / self.fps - time.monotonic()
             if wait > 0:
                 time.sleep(wait)
             self.last_given = time.monotonic()
             self.say("g")
+        elif line.startswith("c "):   # the pointer, as the picture that comes next knows it
+            try:
+                self.points = (self.points + [tuple(map(int, line.split()[1:3]))])[-5:]
+            except ValueError:
+                pass
         elif line.startswith("q "):
             try:
                 self.cursor = int(line.split()[1])
@@ -514,6 +599,43 @@ class Windows:
         elif line.startswith("s "):
             print("[a1] Windows says:", line[2:], flush=True)
 
+    def what_changed(self, x, y, w, h):
+        """What a viewer needs for the part that the kernel says changed: (x, y, w, h, from x, from y) of a piece that only
+        moved, or None, and the boxes that are new. The kernel's part is the union of all that programs drew again, which is often
+        more than what looks different: a window that is dragged or a page that scrolls is the same picture at another place."""
+        old, new = self.shadow32[y:y + h, x:x + w], self.view32[y:y + h, x:x + w]
+        copy = None
+        if self.copies and w * h >= 40000 and any(ENC_COPY_RECT in c.encodings for c in self.clients):
+            # A window follows the pointer, but a picture or two behind it: any two of the last places may be the ones.
+            p = self.points
+            ways = {(a[0] - b[0], a[1] - b[1]) for i, a in enumerate(p) for b in p[:i]}
+            # Once one was found, the part that changed tells: it is as large as the window with its shadow, and the way it went.
+            ax, ay = w - self.dragged[0], h - self.dragged[1]
+            if 0 <= ax < 400 and 0 <= ay < 400:
+                ways |= {(sx * ax, sy * (ay + near)) for sx in (1, -1) for sy in (1, -1) for near in (-1, 0, 1)}
+            ways.add((0, scrolled(old, new)))
+            ways.discard((0, 0))
+            # An empty area looks the same wherever it went, so the sample does not always tell the right one from its neighbours.
+            for score, way in sorted(((alike(old, new, *way), way) for way in ways), reverse=True)[:4]:
+                box = same_moved(old, new, *way) if score > 0.5 else None
+                if box and (not copy or box[2] * box[3] > copy[2] * copy[3]):
+                    copy, by = box, way
+                if copy and copy[2] * copy[3] > w * h * 3 // 4:
+                    break
+        if not copy:
+            box = changed_box(old, new)
+            return None, [(x + box[0], y + box[1], box[2], box[3])] if box else []
+        cx, cy, cw, ch = copy
+        self.dragged = (w - abs(by[0]), h - abs(by[1]))
+        rects = []
+        for bx, by_, bw, bh in ((0, 0, w, cy), (0, cy + ch, w, h - cy - ch), (0, cy, cx, ch), (cx + cw, cy, w - cx - cw, ch)):
+            if bw > 0 and bh > 0:
+                box = changed_box(old[by_:by_ + bh, bx:bx + bw], new[by_:by_ + bh, bx:bx + bw])
+                if box:
+                    rects.append((x + bx + box[0], y + by_ + box[1], box[2], box[3]))
+        self.stats["copied"] = self.stats.get("copied", 0) + cw * ch
+        return (x + cx, y + cy, cw, ch, x + cx - by[0], y + cy - by[1]), rects
+
     def give_clip(self, text):
         if not self.there or not text or text == self.clip or len(text) > 1 << 20:
             return
@@ -539,6 +661,7 @@ class Client:
         self.send_lock = threading.Lock()
         self.wanted = False
         self.dirty = []
+        self.copies = []              # pieces that moved, one after the other, before all that is in dirty
         self.full = True
         self.closed = False
         self.encodings = []
@@ -573,10 +696,21 @@ class Client:
         with self.cond:
             self.cond.notify_all()
 
-    def damage(self, rect):
+    def damage(self, copy, rects):
         with self.cond:
-            self.dirty.append(rect)
-            if len(self.dirty) > 24:
+            if copy and not self.full:
+                x, y, cw, ch, fx, fy = copy
+                if ENC_COPY_RECT in self.encodings and len(self.copies) < 8:
+                    # What the viewer does not have yet of the piece goes with it: the same boxes, moved as it is.
+                    for bx, by, bw, bh in list(self.dirty):
+                        x0, y0, x1, y1 = max(bx, fx), max(by, fy), min(bx + bw, fx + cw), min(by + bh, fy + ch)
+                        if x1 > x0 and y1 > y0:
+                            self.dirty.append((x0 + x - fx, y0 + y - fy, x1 - x0, y1 - y0))
+                    self.copies.append(copy)
+                else:
+                    self.dirty.append(copy[:4])
+            self.dirty += rects
+            if len(self.dirty) > 64:
                 self.dirty = unite(self.dirty, 1)
             self.cond.notify_all()
 
@@ -753,17 +887,19 @@ class Client:
             began = time.monotonic()
             with self.cond:
                 while not self.closed and not w.ended and not (
-                        self.wanted and (self.dirty or self.full or self.generation != w.generation or self.answer is not None
+                        self.wanted and (self.dirty or self.copies or self.full or self.generation != w.generation or self.answer is not None
                                          or (self.shape != w.cursor and ENC_CURSOR in self.encodings))):
                     self.cond.wait(1.0)
                 if self.closed or w.ended:
                     return
-                dirty, self.dirty = self.dirty, []
-                full, self.full = self.full, False
-                answer, self.answer = self.answer, None
-                self.wanted = False
             rects = []
             with w.lock:
+                with self.cond:   # in one with the pixels: nothing is drawn between the list and them
+                    dirty, self.dirty = self.dirty, []
+                    copies, self.copies = self.copies, []
+                    full, self.full = self.full, False
+                    answer, self.answer = self.answer, None
+                    self.wanted = False
                 sw, sh = w.size
                 if self.generation != w.generation or (sw, sh) != self.size:
                     self.generation = w.generation
@@ -779,6 +915,8 @@ class Client:
                     full = True
                 if answer is not None:
                     rects.append(self.screen(answer[0], answer[1], sw, sh))
+                if not full:
+                    rects += [struct.pack(">HHHHiHH", *c[:4], ENC_COPY_RECT, *c[4:]) for c in copies]
                 boxes = [(0, 0, sw, sh)] if full else unite(dirty)
                 parts = []
                 for x, y, bw, bh in boxes:
