@@ -122,6 +122,7 @@
     <string name="display_scale_auto_value">Scale: Auto (%1$d%% · %2$d DPI)</string>
     <string name="display_scale_custom_value">Scale: %1$d%% (%2$d DPI)</string>
     <string name="display_smooth_zoom">Smooth na scaling kapag naka-zoom</string>
+    <string name="display_finger_draws">Isang daliri para gumuhit at mag-drag, dalawa para mag-scroll</string>
     <string name="display_smooth_zoom_about">Laging malinaw ang 1:1 na view. I-off ito kung gusto mo ng matatalas na pixel kahit naka-zoom in.</string>
     <string name="display_stretch">I-stretch ang larawan sa buong screen</string>
     <string name="display_stretch_about">Para sa mga larong may maliit na resolution tulad ng 640 x 480, na nag-iiwan ng itim sa mga gilid. Lalapad ang mga hugis.</string>
@@ -141,9 +142,7 @@
     <string name="display_apply">Ilapat</string>
     <string name="display_restart_about">Magkakabisa ang bagong scale ng display kapag nag-restart ang Windows.</string>
     <string name="bar_mouse">Mouse</string>
-    <string name="bar_capture">Mouse at trackpad para sa Windows lang</string>
     <string name="bar_keys">Pisikal na keyboard para sa Windows lang</string>
-    <string name="capture_on">Para sa Windows na ngayon ang mga galaw na may tatlo at apat na daliri sa trackpad, pati ang mga gilid ng screen. I-tap ang screen, o ang button ng menu sa taskbar, para maibalik ang pointer.</string>
     <string name="capture_off">Magagamit na ulit ng Android ang mouse.</string>
     <string name="bar_own_window">Buksan sa sariling window</string>
     <string name="bar_shortcut">Idagdag sa Home screen</string>
@@ -362,4 +361,12 @@
     <string name="external_return_short">Telepono</string>
     <string name="external_touchpad_title">Touchpad mode</string>
     <string name="external_touchpad_hint">1 daliri: igalaw · Tap: click · 2 daliri: scroll / right click · Pindutin nang matagal: drag</string>
+
+    <!-- Mouse capture -->
+    <string name="pointer_speed">Bilis ng pointer: %1$d%%</string>
+    <string name="pointer_speed_title">Bilis ng pointer</string>
+    <string name="pointer_speed_description" formatted="false">25-300%. Para sa naka-capture na mouse, trackpad at mouse sa touch screen. Ang 100% ang orihinal na bilis.</string>
+    <string name="pointer_speed_reset" formatted="false">Ibalik sa 100%</string>
+    <string name="bar_capture_mouse">I-capture ang mouse</string>
+    <string name="mouse_capture_on">Naka-capture ng Windows ang mouse. Buksan ang menu ng PocketNT sa pamamagitan ng pagpindot sa screen o sa menu button sa taskbar upang baguhin ang setting.</string>
 </resources>

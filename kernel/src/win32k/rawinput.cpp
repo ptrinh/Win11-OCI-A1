@@ -127,8 +127,9 @@ void raw_pad_came(int i, bool there) {
     for (Window* w = desktop()->first_child(); w; w = w->next())
         post_message(w, 0x219 /*WM_DEVICECHANGE*/, 7 /*DBT_DEVNODES_CHANGED*/, 0);
 }
-void raw_gone(u32 tid) {
-    std::erase_if(input_state().raw, [&](auto& r) { return r.tid == tid; });
+// Registration belongs to the process, even if a temporary initialization thread made it.
+void raw_gone(u32 pid) {
+    std::erase_if(input_state().raw, [&](auto& r) { return r.pid == pid; });
 }
 
 // NtUserRegisterRawInputDevices(RAWINPUTDEVICE {usage page:16, usage:16, flags, hwnd}*, count, size of one)

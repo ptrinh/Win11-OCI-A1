@@ -1,18 +1,28 @@
 #include "spawn.hpp"
 
+#ifdef __ANDROID__
+#include <android/api-level.h>
+#endif
+#include "media_path.hpp"
+
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
+#include <sys/eventfd.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
 #include <cerrno>
+#include <chrono>
 #include <cstring>
 #include <mutex>
 #include <thread>
 
 #include "console.hpp"
+#include "linux.hpp"
 #include "log.hpp"
 #include "oldlinux.hpp"
 #include "vm.hpp"
@@ -151,6 +161,10 @@ std::string encode_spec(const BootSpec& s) {
     for (u32 v : {s.in_cp, s.out_cp, s.in_mode, s.out_mode}) w.num(v);
     w.num<u8>(s.console_windows);
     w.num<u32>(s.console_flags);
+    w.num<u8>(s.debug);
+    w.num<int32_t>(s.debug_host_pid);
+    w.num<u64>(s.debug_object_id);
+    w.num<u8>(s.no_debug_inherit);
     return w.out;
 }
 
@@ -180,12 +194,18 @@ bool decode_spec(const std::string& data, BootSpec& s) {
     for (u32* v : {&s.in_cp, &s.out_cp, &s.in_mode, &s.out_mode}) *v = r.num<u32>();
     s.console_windows = r.num<u8>();
     s.console_flags = r.num<u32>();
+    if (r.at < data.size()) {
+        s.debug = r.num<u8>();
+        s.debug_host_pid = r.num<int32_t>();
+        s.debug_object_id = r.num<u64>();
+        s.no_debug_inherit = r.num<u8>();
+    }
     return r.ok;
 }
 
 constexpr int kMaxFds = 160;  // fewer than win32k::kSessionFd
 
-bool send_fds(int sock, const void* data, size_t len, const std::vector<int>& fds) {
+static bool send_fds_flags(int sock, const void* data, size_t len, const std::vector<int>& fds, int flags) {
     msghdr m{};
     iovec io{const_cast<void*>(data), len};
     m.msg_iov = &io;
@@ -201,9 +221,13 @@ bool send_fds(int sock, const void* data, size_t len, const std::vector<int>& fd
         std::memcpy(CMSG_DATA(c), fds.data(), sizeof(int) * fds.size());
     }
     ssize_t n;
-    do n = sendmsg(sock, &m, MSG_NOSIGNAL);
+    do n = sendmsg(sock, &m, MSG_NOSIGNAL | flags);
     while (n < 0 && errno == EINTR);
     return n == static_cast<ssize_t>(len);
+}
+
+bool send_fds(int sock, const void* data, size_t len, const std::vector<int>& fds) {
+    return send_fds_flags(sock, data, len, fds, 0);
 }
 
 ssize_t recv_fds(int sock, void* data, size_t len, std::vector<int>& fds) {
@@ -273,6 +297,21 @@ std::string vulkan_program() {
     return {};
 }
 
+std::string video_program() {
+    // The same kernel binary runs on Linux, where there is no Android MediaCodec service.
+    if (on_linux() || g_self.empty()) return {};
+#ifdef __ANDROID__
+    if (!media_api_supported(android_get_device_api_level())) return {};
+#endif
+    const std::string dir = g_self.substr(0, g_self.rfind('/') + 1);
+    for (const char* name : {"pntvideo", "libpntvideo.so"}) {
+        const std::string path = dir + name;
+        struct stat sb;
+        if (stat(path.c_str(), &sb) == 0 && S_ISREG(sb.st_mode) && access(path.c_str(), X_OK) == 0) return path;
+    }
+    return {};
+}
+
 // The socket, the ring and the log become descriptors 3, 4 and 2 (kSocketFd and kRingFd of the protocols). The usual three
 // stay what they are for everybody: some phones' Vulkan drivers print to standard output, which must not be the ring.
 [[noreturn]] void exec_daemon(std::vector<int>& fds, const std::string& path, const char* argv0) {
@@ -312,7 +351,7 @@ std::string vulkan_program() {
 
 // What comes with a request, before the child's own descriptors.
 struct Request {
-    enum : u32 { Child, Gpu, Vulkan, GpuInfo } what = Child;
+    enum : u32 { Child, Gpu, Vulkan, GpuInfo, Video } what = Child;
     u32 alive = 0;   // the session's liveness descriptor comes too
     int32_t sid = 0;  // the session (of the host) the one who asks is in
 };
@@ -344,6 +383,7 @@ struct Request {
             if (r.what == Request::Gpu) exec_gpu(own);
             if (r.what == Request::GpuInfo) exec_gpu_info(own);
             if (r.what == Request::Vulkan) exec_vulkan(own);
+            if (r.what == Request::Video) exec_daemon(own, video_program(), "pntvideo");
             // Above what is moved around next.
             int ask = fcntl(fds[1], F_DUPFD, 300), alive = r.alive ? fcntl(fds[2], F_DUPFD, 300) : -1;
             for (int& fd : own) fd = fcntl(fd, F_DUPFD_CLOEXEC, 300);
@@ -437,17 +477,34 @@ static int request(decltype(Request::what) what, const std::vector<int>& fds) {
     r.alive = fcntl(win32k::kLivenessFd, F_GETFD) >= 0;
     r.sid = getsid(0);
     std::string data(reinterpret_cast<char*>(&r), sizeof r);
-    for (auto& a : g_child_args) data.append(a.c_str(), a.size() + 1);
+    if (what != Request::Video)
+        for (auto& a : g_child_args) data.append(a.c_str(), a.size() + 1);
     int sv[2];
     if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) != 0) return -1;
     std::vector<int> all{sv[1], win32k::kZygoteFd};
     if (r.alive) all.push_back(win32k::kLivenessFd);
     all.insert(all.end(), fds.begin(), fds.end());
-    const bool sent = send_fds(win32k::kZygoteFd, data.data(), data.size(), all);
+    // The video transport holds its request lock through startup. Bound the wait without
+    // changing blocking mode or timeouts on the zygote socket shared by the whole session.
+    const bool video = what == Request::Video;
+    const bool sent = send_fds_flags(win32k::kZygoteFd, data.data(), data.size(), all, video ? MSG_DONTWAIT : 0);
     ::close(sv[1]);
     int32_t pid = -1;
     ssize_t n = 0;
-    if (sent) {
+    if (sent && video) {
+        using namespace std::chrono;
+        const auto until = steady_clock::now() + seconds(5);
+        pollfd p{sv[0], POLLIN, 0};
+        for (;;) {
+            const auto ms = std::chrono::ceil<milliseconds>(until - steady_clock::now()).count();
+            if (ms <= 0) break;
+            int ready = poll(&p, 1, static_cast<int>(ms));
+            if (ready < 0 && errno == EINTR) continue;
+            if (ready <= 0 || !(p.revents & POLLIN)) break;
+            n = recv(sv[0], &pid, sizeof(pid), MSG_DONTWAIT | MSG_TRUNC);
+            if (n >= 0 || errno != EINTR) break;
+        }
+    } else if (sent) {
         do n = recv(sv[0], &pid, sizeof(pid), 0);
         while (n < 0 && errno == EINTR);
     }
@@ -463,6 +520,8 @@ bool vulkan_offered() {
     return !(v && *v == '0') && vulkan_available();
 }
 int spawn_vulkan(const std::vector<int>& fds) { return request(Request::Vulkan, fds); }
+bool video_available() { return !video_program().empty(); }
+int spawn_video(const std::vector<int>& fds) { return request(Request::Video, fds); }
 
 // ---- in a child ----
 
@@ -478,19 +537,50 @@ bool child_read_spec(BootSpec& s) {
 
 bool is_child() { return g_ctl >= 0; }
 
-void child_report_ready(u64 peb, u64 params, u64 tid) {
+static std::atomic<bool> g_waiting_resume{false};
+static int g_resume_efd = -1;
+
+void child_report_ready(u64 peb, u64 params, u64 tid, u64 teb, u64 image_base) {
     if (g_ctl < 0) return;
+    if (g_resume_efd < 0) g_resume_efd = ::eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    g_waiting_resume.store(true, std::memory_order_release);
     ReadyMsg m;
     m.peb = peb;
     m.params = params;
     m.tid = tid;
+    m.teb = teb;
+    m.image_base = image_base;
     write_full(g_ctl, &m, sizeof(m));
 }
 
 void child_wait_resume() {
     if (g_ctl < 0) return;
-    char b;
-    if (!read_full(g_ctl, &b, 1)) _exit(0xFF);  // the parent went away before starting us
+    while (g_waiting_resume.load(std::memory_order_acquire)) {
+        pollfd pfds[2] = {{g_ctl, POLLIN, 0}, {g_resume_efd, POLLIN, 0}};
+        int n = ::poll(pfds, g_resume_efd >= 0 ? 2 : 1, -1);
+        if (n < 0 && errno == EINTR) continue;
+        if (pfds[1].revents & POLLIN) {
+            u64 v = 0;
+            (void)::read(g_resume_efd, &v, sizeof(v));
+            g_waiting_resume.store(false, std::memory_order_release);
+            return;
+        }
+        if (pfds[0].revents & (POLLIN | POLLHUP | POLLERR)) {
+            char b;
+            if (!read_full(g_ctl, &b, 1)) _exit(0xFF);  // the parent went away before starting us
+            g_waiting_resume.store(false, std::memory_order_release);
+            return;
+        }
+    }
+}
+
+bool child_wake_resume() {
+    if (!g_waiting_resume.exchange(false, std::memory_order_acq_rel)) return false;
+    if (g_resume_efd >= 0) {
+        u64 one = 1;
+        (void)::write(g_resume_efd, &one, sizeof(one));
+    }
+    return true;
 }
 
 void child_report_exit(u32 status) {

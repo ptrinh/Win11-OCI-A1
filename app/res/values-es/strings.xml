@@ -119,6 +119,7 @@
     <string name="display_scale_auto_value">Escala: automática (%1$d%% · %2$d DPI)</string>
     <string name="display_scale_custom_value">Escala: %1$d%% (%2$d DPI)</string>
     <string name="display_smooth_zoom">Suavizar la imagen al hacer zoom</string>
+    <string name="display_finger_draws">Un dedo dibuja y arrastra, dos desplazan</string>
     <string name="display_smooth_zoom_about">A tamaño real (1:1) siempre se ve nítida. Desactívalo para ver los píxeles nítidos, sin suavizar, también al ampliar.</string>
     <string name="display_stretch">Estirar la imagen a toda la pantalla</string>
     <string name="display_stretch_about">Para juegos con poca resolución, como 640 x 480, que si no dejan negro a los lados. Las formas se ven más anchas.</string>
@@ -224,9 +225,7 @@
     <string name="display_gpu">Direct3D 11 lo dibuja la GPU del móvil: %1$s</string>
     <string name="display_no_gpu">Direct3D lo dibuja el procesador, sin la GPU del móvil</string>
     <string name="bar_mouse">Ratón</string>
-    <string name="bar_capture">Ratón y panel táctil solo para Windows</string>
     <string name="bar_keys">Teclado físico solo para Windows</string>
-    <string name="capture_on">Los gestos con tres y cuatro dedos en el panel táctil y los bordes de la pantalla ahora son para Windows. Toca la pantalla o el botón de menú de la barra de tareas para recuperar el puntero.</string>
     <string name="capture_off">El ratón vuelve a compartirse con Android.</string>
     <string name="pointer_size">Tamaño del puntero: %1$d %%</string>
     <string name="mouse_dock">Botones del ratón</string>
@@ -358,4 +357,12 @@
     <string name="external_return_short">Teléfono</string>
     <string name="external_touchpad_title">Modo panel táctil</string>
     <string name="external_touchpad_hint">1 dedo: mover · Toque: clic · 2 dedos: desplazar / clic derecho · Mantener: arrastrar</string>
+
+    <!-- Mouse capture -->
+    <string name="pointer_speed">Velocidad del puntero: %1$d%%</string>
+    <string name="pointer_speed_title">Velocidad del puntero</string>
+    <string name="pointer_speed_description" formatted="false">25-300 %. Se aplica al ratón y al panel táctil capturados, y al ratón de la pantalla táctil. El 100 % corresponde a la velocidad original.</string>
+    <string name="pointer_speed_reset" formatted="false">Restablecer al 100 %</string>
+    <string name="bar_capture_mouse">Capturar ratón</string>
+    <string name="mouse_capture_on">Windows está capturando el ratón. Abre el menú de PocketNT mediante un toque o el botón de menú de la barra de tareas para cambiar el ajuste.</string>
 </resources>

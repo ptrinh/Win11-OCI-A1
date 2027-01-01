@@ -82,6 +82,7 @@
     <string name="error_space">空间不足：需要 %1$s，可用 %2$s。</string>
     <string name="error_space_button">存储设置</string>
     <string name="error_other_file">PocketNT 不能使用这个文件。需要 Windows 11 %1$s（Arm）的 ESD 文件，语言须是这里提供的语言之一；点“复制链接”可以得到下载地址。</string>
+    <string name="error_iso_file">这个光盘镜像里没有 Windows 11 Arm64 %1$s。PocketNT 装的是 Arm 版 Windows，不是 x64 版。</string>
     <string name="error_damaged">文件已损坏，请重新下载。</string>
     <string name="error_open">无法打开这个文件。</string>
     <string name="error_no_chooser">这台手机上没有可以选择文件的应用。</string>
@@ -118,6 +119,7 @@
     <string name="display_scale_auto_value">缩放：自动（%1$d%% · %2$d DPI）</string>
     <string name="display_scale_custom_value">缩放：%1$d%%（%2$d DPI）</string>
     <string name="display_smooth_zoom">放大时平滑缩放</string>
+    <string name="display_finger_draws">单指绘画和拖动，双指滚动</string>
     <string name="display_smooth_zoom_about">1:1 视图始终保持清晰。关闭后，放大时也使用锐利的邻近像素显示。</string>
     <string name="display_stretch">把画面拉伸到整个屏幕</string>
     <string name="display_stretch_about">适合 640 x 480 等低分辨率的游戏，否则两侧会留黑边。图像会变宽。</string>
@@ -138,9 +140,7 @@
     <string name="display_apply">应用</string>
     <string name="display_restart_about">新的显示缩放将在重新启动 Windows 后生效。</string>
     <string name="bar_mouse">鼠标</string>
-    <string name="bar_capture">鼠标和触控板只给 Windows 用</string>
     <string name="bar_keys">实体键盘只给 Windows 用</string>
-    <string name="capture_on">现在触控板的三指、四指手势和屏幕边缘都归 Windows。点一下屏幕，或点任务栏上的菜单按钮，就能拿回指针。</string>
     <string name="capture_off">鼠标重新和 Android 共用。</string>
     <string name="bar_own_window">独立窗口</string>
     <string name="bar_shortcut">添加到主屏幕</string>
@@ -161,6 +161,10 @@
     <string name="no_shortcuts">这个主屏幕不支持添加快捷方式。</string>
 
     <!-- The mouse dock -->
+    <string name="pointer_speed">指针速度：%1$d%%</string>
+    <string name="pointer_speed_title">指针速度</string>
+    <string name="pointer_speed_description" formatted="false">可调范围 25-300%，适用于捕获的鼠标、触控板和触屏鼠标。100% 为原来的速度。</string>
+    <string name="pointer_speed_reset" formatted="false">恢复为 100%</string>
     <string name="pointer_size">指针大小：%1$d%%</string>
     <string name="mouse_dock">鼠标按键</string>
     <string name="mouse_dock_off">点一下：左键。两指点一下：右键。长按：拖动。</string>
@@ -374,4 +378,7 @@
     <string name="external_resize">拖动调整键盘宽度</string>
     <string name="external_pad_gestures">轻点单击\n长按后滑动拖移\n双指滑动滚屏\n双指轻点右击</string>
     <string name="external_controls">手机控制</string>
+
+    <string name="bar_capture_mouse">捕获鼠标</string>
+    <string name="mouse_capture_on">鼠标已由 Windows 捕获。触摸屏幕或点击任务栏菜单按钮打开 PocketNT 菜单，即可更改设置。</string>
 </resources>

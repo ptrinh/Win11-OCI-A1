@@ -21,6 +21,8 @@ if (NOT POCKETNT_FORCE_DYNAMIC)
   # Static, so the only host code the seccomp filter lets through is this binary and the vDSO.
   # Far from where programs are: those that cannot be moved are for 0x400000, where static programs are too.
   target_link_options(pocketnt PRIVATE -static)
+  # The C library's own memory stays out of the lower 4 GB (src/hostmap.cpp).
+  target_link_options(pocketnt PRIVATE -Wl,--wrap=mmap -Wl,--wrap=mmap64)
 endif()
 
 # Makes the root filesystem from an image, in the app and on a computer.
@@ -60,6 +62,11 @@ if(ANDROID AND CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a")
     -Wall -Wextra -Wno-unused-parameter -fno-rtti)
   target_link_options(pntgl PRIVATE --target=aarch64-linux-android29 -static-libstdc++)
   target_link_libraries(pntgl PRIVATE EGL GLESv3)
+  # Media Foundation transforms use Android MediaCodec in a separate process.
+  add_executable(pntvideo ../driver/video/main.cpp ../driver/video/decoder.cpp)
+  target_compile_options(pntvideo PRIVATE -Wall -Wextra -Wno-unused-parameter)
+  target_link_options(pntvideo PRIVATE -static-libstdc++)
+  target_link_libraries(pntvideo PRIVATE mediandk log dl)
   # The process with the phone's audio.
   add_executable(pntsound ../driver/sound/main.cpp ../driver/sound/aaudio.cpp)
   target_compile_options(pntsound PRIVATE -Wall -Wextra)

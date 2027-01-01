@@ -72,7 +72,7 @@ static bool works(void) {
 
 bool gpu_begin(const char* at, const char* program, const char* shared) {
     g_program = strdup(program), g_shared = strdup(shared);
-    // What the driver has made of the programs' shaders, for the next time.
+    // Beside this name pntgpu notes the shaders on which the driver crashed.
     char cache[1024];
     snprintf(cache, sizeof cache, "%s/Library/Caches/PocketNT", getenv("HOME") ?: "/tmp");
     mkdir(cache, 0700);

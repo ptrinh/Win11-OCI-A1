@@ -585,6 +585,9 @@ public final class MainActivity extends PanelActivity {
     private String program(Intent intent) {
         boolean debug = (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
         String alone = debug ? intent.getStringExtra("own") : null;
+        String turned = debug ? intent.getStringExtra("turned") : null;  // whatever way the phone lies
+        if (turned != null) setRequestedOrientation("up".equals(turned) ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                : "aside".equals(turned) ? ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
         if (alone != null) startActivity(ProgramActivity.starter(this, alone));
         return debug ? intent.getStringExtra("run") : null;
     }
@@ -1097,6 +1100,11 @@ public final class MainActivity extends PanelActivity {
         threeFingerMenuBox.setChecked(savedThreeFingerMenu());
         root.addView(threeFingerMenuBox, tlp);
 
+        CheckBox fingerDrawsBox = new CheckBox(dlgCtx);
+        fingerDrawsBox.setText(R.string.display_finger_draws);
+        fingerDrawsBox.setChecked(savedFingerDraws());
+        root.addView(fingerDrawsBox, tlp);
+
         CheckBox clearBox = new CheckBox(dlgCtx);
         clearBox.setText(R.string.display_clear);
         clearBox.setChecked(staysClear());
@@ -1181,6 +1189,7 @@ public final class MainActivity extends PanelActivity {
                             .putInt(profile + PREF_SHAPE, shapes.getCheckedRadioButtonId() - 1)
                             .putBoolean(PREF_ZOOM, zoomBox.isChecked())
                             .putBoolean(PREF_THREE_FINGER_MENU, threeFingerMenuBox.isChecked())
+                            .putBoolean(PREF_FINGER_DRAWS, fingerDrawsBox.isChecked())
                             .putInt("lies", ways.getCheckedRadioButtonId() - 1)
                             .putInt(profile + TYPING_HEIGHT, heightChoice[0])
                             .putBoolean("stay clear", clearBox.isChecked())
@@ -1193,6 +1202,7 @@ public final class MainActivity extends PanelActivity {
                     if (panel != null) panel.setSmoothWhenZoomed(smooth);
                     if (panel != null) panel.setZoomable(savedZoom());
                     if (panel != null) panel.setThreeFingerMenu(savedThreeFingerMenu());
+                    if (panel != null) panel.setFingerDraws(savedFingerDraws());
                     if (panel != null) panel.setStretched(savedStretch());
                     session.external().syncSettings();
                     turn();

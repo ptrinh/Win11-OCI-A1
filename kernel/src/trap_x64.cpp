@@ -22,6 +22,7 @@
 #include "log.hpp"
 #include "syscall.hpp"
 #include "thread.hpp"
+#include "nt/debug.hpp"
 #include "vm.hpp"
 
 extern "C" {
@@ -227,6 +228,8 @@ void raise_exception(ucontext_t* uc, const ExceptionRecord& rec) {
     std::memcpy(gp<void>(sp + kFrame), frame, sizeof frame);
     greg(uc, REG_RSP) = sp;
     greg(uc, REG_RIP) = g_ntdll.KiUserExceptionDispatcher;
+    greg(uc, REG_RCX) = sp + kRecord;
+    greg(uc, REG_RDX) = sp;
     greg(uc, REG_EFL) &= ~0x10500ull;  // not single-stepped, not backwards
     greg(uc, REG_CSGSFS) = (greg(uc, REG_CSGSFS) & ~0xFFFFull) | 0x33;
 }
@@ -612,6 +615,12 @@ void cpu_exception(ucontext_t* uc, Fault& f) {
         if (g_verbose >= 2) dump_state(uc, f.sig == SIGSEGV ? f.at : 0);
     }
     crash_seen(uc, rec);
+    if (debug_notify_exception(uc, rec, true)) {
+        if (rec.ExceptionCode == st::BREAKPOINT && AddressSpace::get().readable(uc_pc(uc), 1) && *gp<u8>(uc_pc(uc)) == 0xCC) {
+            uc_pc(uc) += 1;
+        }
+        return;
+    }
     raise_exception(uc, rec);
 }
 

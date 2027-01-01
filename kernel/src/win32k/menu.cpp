@@ -88,7 +88,10 @@ u64 create_menu(u32 tid, bool popup) {
     return m->h;
 }
 
-// The item an (item, by-position) pair names, searching submenus by command id.
+// The item an (item, by-position) pair names, searching submenus by command id. An item that opens a submenu has an identifier of
+// its own as well (MENUITEMINFO.wID beside hSubMenu), and is what the identifier names where no plain item below this menu has it:
+// programs that change such an item by its identifier, as tray menus written with Go's systray do, would otherwise be told it is not
+// there and insert it once more.
 MenuItem* find_menu_item(Menu* m, u32 item, bool by_pos, Menu** owner, size_t* index, int depth) {
     if (!m || depth > 8) return nullptr;
     if (by_pos) {
@@ -97,6 +100,8 @@ MenuItem* find_menu_item(Menu* m, u32 item, bool by_pos, Menu** owner, size_t* i
         if (index) *index = item;
         return &m->items[item];
     }
+    MenuItem* opens = nullptr;
+    size_t opens_at = 0;
     for (size_t i = 0; i < m->items.size(); ++i) {
         MenuItem& x = m->items[i];
         if (x.id == item && !x.sub) {
@@ -104,10 +109,16 @@ MenuItem* find_menu_item(Menu* m, u32 item, bool by_pos, Menu** owner, size_t* i
             if (index) *index = i;
             return &x;
         }
-        if (x.sub)
+        if (x.sub) {
             if (MenuItem* r = find_menu_item(menu_of(x.sub), item, false, owner, index, depth + 1)) return r;
+            if (x.id == item && !opens) opens = &x, opens_at = i;
+        }
     }
-    return nullptr;
+    if (opens) {
+        if (owner) *owner = m;
+        if (index) *index = opens_at;
+    }
+    return opens;
 }
 
 static void free_menu(Menu* m, bool subs, int depth = 0) {

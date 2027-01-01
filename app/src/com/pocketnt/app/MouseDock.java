@@ -254,12 +254,14 @@ final class MouseDock extends View {
             }
             case MotionEvent.ACTION_MOVE: {
                 if (onGrip) {  // on the screen, as the dock itself moves
-                    float dx = e.getRawX() - gripX, dy = e.getRawY() - gripY;
+                    int finger = activeId >= 0 ? e.findPointerIndex(activeId) : -1;  // another one may be down, too
+                    if (finger < 0) return true;
+                    float dx = e.getRawX(finger) - gripX, dy = e.getRawY(finger) - gripY;
                     if (!moving && Math.hypot(dx, dy) < touchSlop) return true;
                     moving = true;
                     moveBy(dx, dy);
-                    gripX = e.getRawX();
-                    gripY = e.getRawY();
+                    gripX = e.getRawX(finger);
+                    gripY = e.getRawY(finger);
                     return true;
                 }
                 int index = activeId >= 0 ? e.findPointerIndex(activeId) : -1;

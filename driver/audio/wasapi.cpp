@@ -307,17 +307,19 @@ struct Render final : Service<IAudioRenderClient> {
         if (client->asked) return AUDCLNT_E_OUT_OF_ORDER;
         if (n > client->frames - client->padding()) return AUDCLNT_E_BUFFER_TOO_LARGE;
         client->asked = n;
-        *out = client->piece.data();
+        if (n) *out = client->piece.data();
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE ReleaseBuffer(UINT32 n, DWORD flags) override {
+        constexpr DWORD kUnnamed = 0x80000000;  // Windows takes it, and plays the buffer even if it is also said to be silent
+        if (!client->asked) return n ? AUDCLNT_E_OUT_OF_ORDER : S_OK;
+        if (flags & ~(AUDCLNT_BUFFERFLAGS_SILENT | kUnnamed)) return E_INVALIDARG;  // and the program still has the buffer
         if (!n) {
             client->asked = 0;
             return S_OK;
         }
-        if (!client->asked) return AUDCLNT_E_OUT_OF_ORDER;
         if (n > client->asked) return AUDCLNT_E_INVALID_SIZE;
-        client->stream.write(flags & AUDCLNT_BUFFERFLAGS_SILENT ? nullptr : client->piece.data(), n);
+        client->stream.write(flags == AUDCLNT_BUFFERFLAGS_SILENT ? nullptr : client->piece.data(), n);
         client->asked = 0;
         return S_OK;
     }
@@ -822,6 +824,11 @@ struct Factory final : Object<IClassFactory> {
         return S_OK;
     }
 };
+
+// Without names, for the media controls of a program (Windows.Media.MediaControl.dll): who wants to hear of keys such as "play", and who no
+// longer does. Nobody here sends them that way, but without these no program gets its controls, and some end for it.
+extern "C" HRESULT WINAPI PntMediaKeys(DWORD, IUnknown* who) { return who ? S_OK : E_POINTER; }
+extern "C" HRESULT WINAPI PntNoMediaKeys(IUnknown* who) { return who ? S_OK : E_POINTER; }
 
 // Two functions without a name, by which Windows' speech library asks for a part of a microphone that hears a word while the computer
 // sleeps. There is none. The library could not be loaded without them, and no program could speak.

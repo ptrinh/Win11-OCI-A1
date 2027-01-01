@@ -105,6 +105,15 @@ std::string numbers(char what, std::initializer_list<i32> v) {
     return s;
 }
 
+std::string hex(const std::vector<u32>& pixels) {
+    static const char kHex[] = "0123456789abcdef";
+    std::string s;
+    s.reserve(pixels.size() * 8);
+    for (u32 v : pixels)
+        for (int sh = 28; sh >= 0; sh -= 4) s += kHex[v >> sh & 15];
+    return s;
+}
+
 // ---- who shows it -------------------------------------------------------------------------
 //
 // The display connects once for the desktop, and once more for each window it shows alone. It says
@@ -122,7 +131,8 @@ std::string numbers(char what, std::initializer_list<i32> v) {
 //   d <x> <y> <width> <height>                  a part of it changed; it stays as it is until the display's g
 //   i <x> <y> <w> <h> <x> <y> <w> <h>           the caret, and the window it is in
 //   g <1|2> <x> <y>             what a finger that moves does there: 1 scroll, 2 drag
-//   q <shape>                   the pointer (IDC_*), 0 for none
+//   q <shape>                   the pointer (IDC_*), 0 for none, 1 for a program's own, which looks as the last r says
+//   r <x> <y> <unit> <w> <h> <hex>   a program's own pointer, BGRA: where it points, and how wide a usual one is now
 //   c <x> <y> <buttons>         where the pointer is, in screen pixels; buttons: 1 left, 2 right, 4 middle
 //   e | m                       a view's window is gone | was minimized
 // and, for the desktop:
@@ -155,6 +165,8 @@ struct Client {
     bool closed = false, minimized = false;
     i32 touch_x = -1, touch_y = -1;
     u32 touch = 0, shape = 1;
+    u64 cursor = 0;       // a program's own, as last looked at
+    std::string picture;  // and the line about it
     i32 seen_x = -1, seen_y = -1;  // the pointer, as last told: where it is and which buttons are down
     u32 seen_buttons = ~0u;
     Rect clip;             // where the mouse can go, as last told
@@ -263,7 +275,10 @@ void accept_direct_android(int listener) {
                     if (c->gone || c->view != view_hwnd || c->ahb_fd >= 0) continue;
                     c->ahb_fd = fd;
                     attached = true;
-                    if (session_has(SLOT_DISPLAY)) display().direct_clients.fetch_add(1, std::memory_order_acq_rel);
+                    if (session_has(SLOT_DISPLAY)) {
+                        display().direct_next_id.fetch_add(1, std::memory_order_relaxed);  // it has none of the images made before
+                        display().direct_clients.fetch_add(1, std::memory_order_acq_rel);
+                    }
                     break;
                 }
             }
@@ -424,11 +439,16 @@ bool shells_own(Window* w) {
     return w->pid == p->pid && p->cls && str(p->cls->name) == u"Progman";
 }
 
-// Whether the window has children with pictures of their own (Window::layer).
+// Whether the window has children with pictures of their own (Window::layer). The shell's WorkerW holds those of the wallpaper.
 bool has_layers(Window* w) {
     if (w->exstyle() & 0x200000)
-        for (Window* k = w->first_child(); k; k = k->next())
-            if (k->layer() && k->visible()) return true;
+        for (Window* k = w->first_child(); k; k = k->next()) {
+            if (!k->visible()) continue;
+            if (k->layer()) return true;
+            if (shells_own(k) && k->cls && str(k->cls->name) == u"WorkerW")
+                for (Window* c = k->first_child(); c; c = c->next())
+                    if (c->visible() && c->layer()) return true;
+        }
     return false;
 }
 
@@ -492,19 +512,7 @@ void blend_window(Window* w, const Rect& r0) {
 }
 
 // What DirectComposition shows on top of a window and the windows in it.
-void lay_over(Window* w, const Rect& r0) {
-    Rect r = intersect(r0, w->client());
-    if (r.empty() || !w->visible()) return;
-    const Rect at = w->client();
-    if (w->over)
-        for (i32 y = r.top; y < std::min(r.bottom, at.top + w->over_h); ++y) {
-            const u32* from = w->over + size_t(y - at.top) * w->over_w + (r.left - at.left);
-            over_row(frame_pixels() + size_t(y) * g_to.w + r.left, from, std::min(r.right, at.left + w->over_w) - r.left);
-        }
-    std::vector<Window*> kids;
-    for (Window* k = w->first_child(); k; k = k->next()) kids.push_back(k);
-    for (size_t i = kids.size(); i-- > 0;) lay_over(kids[i], r);
-}
+void lay_over(Window* w, const Rect& r) { lay_over(w, r, frame_pixels(), g_to.w, 0, 0); }
 
 // A window without a bitmap of its own that has layers: from the lowest child to the highest, each with its picture and its visuals.
 void show_layers(Window* w, const Rect& r0) {
@@ -514,10 +522,25 @@ void show_layers(Window* w, const Rect& r0) {
         if (k->visible() && !k->destroying) kids.push_back(k);
     for (size_t i = kids.size(); i-- > 0;) {
         Window* k = kids[i];
-        // The shell's own layer for the wallpaper is black: ours is below all windows, and shows through.
-        if (shells_own(k) && k->cls && str(k->cls->name) == u"WorkerW") continue;
+        // The shell's own WorkerW holds the wallpaper behind the icons, and its own picture (the shell's background) stays out of sight:
+        // ours is below all windows, and shows through. What other programs put there (Wallpaper Engine, Hoshivetw) is theirs to show.
+        if (shells_own(k) && k->cls && str(k->cls->name) == u"WorkerW") {
+            std::vector<Window*> put;
+            for (Window* c = k->first_child(); c; c = c->next())
+                if (c->visible() && !c->destroying) put.push_back(c);
+            for (size_t j = put.size(); j-- > 0;) {
+                Window* c = put[j];
+                if (c->layer()) {
+                    if ((c->exstyle() & 0x80000) && !(c->layered & 8) && !shells_own(c)) continue;  // not told how to look yet
+                    if (c->surf) blend_window(c, r);
+                }
+                lay_over(c, r);
+            }
+            continue;
+        }
         if (k->layer()) {
-            if (!(k->layered & 8) && !shells_own(k)) continue;  // not told how to look yet
+            // A layer that is not WS_EX_LAYERED is another program's window on the desktop; it has a picture as it is.
+            if ((k->exstyle() & 0x80000) && !(k->layered & 8) && !shells_own(k)) continue;  // not told how to look yet
             if (k->surf) blend_window(k, r);
         }
         lay_over(k, r);
@@ -883,7 +906,14 @@ void look_at(Client& c, std::vector<std::string>& out) {
         c.touch_y = now.touch_y;
         out.push_back(numbers('g', {static_cast<i32>(c.touch), c.touch_x, c.touch_y}));
     }
-    if (u32 shape = pointer_shape(); shape != c.shape) {
+    const u32 shape = pointer_shape();
+    if (shape == 1 && now.cursor != c.cursor) {
+        c.cursor = now.cursor;
+        // Some load it again each time they set it: the same one is not sent again.
+        if (PointerPicture p; pointer_picture(p))
+            if (std::string line = numbers('r', {p.x, p.y, dp(32), p.w, p.h}) + " " + hex(p.bgra); line != c.picture) out.push_back(c.picture = std::move(line));
+    }
+    if (shape != c.shape) {
         c.shape = shape;
         out.push_back(numbers('q', {static_cast<i32>(shape)}));
     }
@@ -915,11 +945,7 @@ void look_at(Client& c, std::vector<std::string>& out) {
         for (u64 icon : {w->icon, w->cls ? w->cls->icon : 0, w->icon_small, w->cls ? w->cls->icon_small : 0})
             if (icon && !size) size = icon_pixels(icon, px);
     if (!size) return;
-    std::string line = numbers('o', {static_cast<i32>(h), size}) + " ";
-    static const char kHex[] = "0123456789abcdef";
-    for (u32 v : px)
-        for (int sh = 28; sh >= 0; sh -= 4) line += kHex[v >> sh & 15];
-    out.push_back(std::move(line));
+    out.push_back(numbers('o', {static_cast<i32>(h), size}) + " " + hex(px));
 }
 
 bool send_frame(Client& c, int memory, i32 w, i32 h);

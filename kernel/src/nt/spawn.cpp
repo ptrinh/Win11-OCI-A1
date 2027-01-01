@@ -21,9 +21,11 @@
 #include "../log.hpp"
 #include "../spawn.hpp"
 #include "../syscall.hpp"
+#include "../vm.hpp"
 #include "../win32k/host.hpp"
 #include "disc.hpp"
 #include "condrv.hpp"
+#include "debug.hpp"
 #include "token.hpp"
 
 namespace pn {
@@ -41,7 +43,7 @@ constexpr u32 THREAD_CREATE_FLAGS_CREATE_SUSPENDED = 0x1;
 constexpr u32 kObjInherit = 0x2;  // OBJ_INHERIT
 
 // PS_ATTRIBUTE numbers (the low 16 bits of the attribute value).
-constexpr u32 PsAttributeToken = 2, PsAttributeClientId = 3, PsAttributeTebAddress = 4, PsAttributeImageName = 5, PsAttributeImageInfo = 6, PsAttributePriorityClass = 8, PsAttributeErrorMode = 9, PsAttributeStdHandleInfo = 10, PsAttributeHandleList = 11, PsAttributeProtectionLevel = 17, PsAttributeJobList = 19, PsAttributeMachineType = 28;
+constexpr u32 PsAttributeDebugPort = 1, PsAttributeToken = 2, PsAttributeClientId = 3, PsAttributeTebAddress = 4, PsAttributeImageName = 5, PsAttributeImageInfo = 6, PsAttributePriorityClass = 8, PsAttributeErrorMode = 9, PsAttributeStdHandleInfo = 10, PsAttributeHandleList = 11, PsAttributeProtectionLevel = 17, PsAttributeJobList = 19, PsAttributeMachineType = 28;
 
 // PS_CREATE_INFO
 constexpr u32 PsCreateFailOnFileOpen = 1, PsCreateFailOnSectionCreate = 2, PsCreateFailExeFormat = 3, PsCreateSuccess = 6;
@@ -78,7 +80,7 @@ void reap(std::shared_ptr<Process> proc, std::shared_ptr<Thread> th) {
     }
     bool reported = got == sizeof(m) && m.magic == ExitMsg().magic;
     if (reported && console_enabled()) console_set_cursor(m.cursor_x, m.cursor_y);
-    std::lock_guard lk(wait_mutex());
+    std::unique_lock lk(wait_mutex());
     u32 status = proc->exit_status;
     bool assumed = status == st::PENDING && !reported;
     if (status == st::PENDING) status = reported ? m.status : 0xC0000005;
@@ -89,6 +91,8 @@ void reap(std::shared_ptr<Process> proc, std::shared_ptr<Thread> th) {
     proc->ctl = -1;
     PN_INFO("[process] child %d exited with 0x%x%s", proc->host_pid, status, assumed ? " (assumed: no valid exit report)" : "");
     wake_waiters();
+    lk.unlock();
+    debug_process_gone(debugger_of(*proc), proc->pid, proc->main_tid, status);
 }
 
 }  // namespace
@@ -97,6 +101,7 @@ std::shared_ptr<Thread> remote_thread(const std::shared_ptr<Process>& p, u64 tid
     auto t = std::make_shared<Thread>();
     t->tid = tid;
     t->remote = p;
+    if (p && tid == p->main_tid) t->teb = p->main_teb;
     return t;
 }
 
@@ -168,7 +173,9 @@ static NTSTATUS start_child(const BootSpec& spec, std::vector<int> fds, const st
     proc->peb = ready.peb;
     proc->params = ready.params;
     proc->main_tid = ready.tid;
+    proc->main_teb = ready.teb;
     proc->image_path = image_nt;
+    proc->image_base = ready.image_base ? ready.image_base : sec.img.image_base;
     if (struct stat sb; fstat(sec.fd, &sb) == 0) {
         proc->image_dev = static_cast<u64>(sb.st_dev);
         proc->image_ino = static_cast<u64>(sb.st_ino);
@@ -176,10 +183,11 @@ static NTSTATUS start_child(const BootSpec& spec, std::vector<int> fds, const st
     proc->command_line = spec.cmdline;
     proc->ctl = ctl;
     proc->image = image_information(sec.img);
-    proc->image.TransferAddress = sec.img.image_base + sec.img.entry_rva;
+    proc->image.TransferAddress = proc->image_base + sec.img.entry_rva;
     ke::adopt_process(proc->pid, proc);
     th = std::make_shared<Thread>();
     th->tid = ready.tid;
+    th->teb = ready.teb;
     th->remote = proc;
     return st::SUCCESS;
 }
@@ -260,6 +268,7 @@ NTSYS(NtCreateUserProcess) {
     std::u16string image_nt;
     u64 client_id = 0, image_info = 0, teb_out = 0;
     std::shared_ptr<Object> token;
+    std::shared_ptr<DebugObject> debug_port;
     std::vector<u64> list;  // the handles to inherit, if not all that can be
     bool listed = false;
     u16 machine = 0;  // the view that is wanted of a program with two
@@ -277,6 +286,15 @@ NTSYS(NtCreateUserProcess) {
                 case PsAttributeImageName:
                     image_nt.assign(gp<char16_t>(val), size / 2);
                     break;
+                case PsAttributeDebugPort: {
+                    auto o = handles().get(val);
+                    if (!o && val && AddressSpace::get().readable(val, sizeof(u64))) {
+                        u64 hval = *gp<u64>(val);
+                        o = handles().get(hval);
+                    }
+                    if (o && o->type == ObjType::DebugObject) debug_port = std::static_pointer_cast<DebugObject>(o);
+                    break;
+                }
                 case PsAttributeToken:
                     token = handles().get(val);
                     if (token && token->type != ObjType::Token) token = nullptr;
@@ -352,9 +370,30 @@ NTSYS(NtCreateUserProcess) {
 
     // What the child is told.
     bool normalized = *gp<u32>(pp + kFlags) & 1;
+    int inherited_dbg_host = 0;
+    u64 inherited_dbg_obj = 0;
+    if (!debug_port && !(pflags & 0x2 /*PROCESS_CREATE_FLAGS_NO_DEBUG_INHERIT*/)) {
+        auto& self = process();
+        if (!(self.cell ? self.cell->no_debug_inherit : self.no_debug_inherit)) {
+            const DebuggerLink by = debugger_of(self);
+            inherited_dbg_host = by.host;
+            inherited_dbg_obj = by.object;
+        }
+    }
     BootSpec spec;
     spec.child = true;
     spec.parent_pid = process().pid;
+    if (debug_port) {
+        spec.debug = true;
+        spec.debug_host_pid = getpid();
+        spec.debug_object_id = debug_port->id;
+        spec.no_debug_inherit = (pflags & 0x2) != 0;
+    } else if (inherited_dbg_host && inherited_dbg_obj) {
+        spec.debug = true;
+        spec.debug_host_pid = inherited_dbg_host;
+        spec.debug_object_id = inherited_dbg_obj;
+        spec.no_debug_inherit = false;
+    }
     spec.token = token_state(token ? token.get() : process_token().get());
     if (pflags & 0x40) spec.protection = protection;  // PROCESS_CREATE_FLAGS_PROTECTED_PROCESS
     spec.image = image_nt.rfind(u"\\??\\", 0) == 0 ? image_nt.substr(4) : image_nt;
@@ -487,6 +526,14 @@ NTSYS(NtCreateUserProcess) {
             if (!ke::in_job(proc->cell, o->cell->job)) ke::join(proc->cell, o->cell->job);
     }
 
+    if (debug_port) {
+        {
+            std::lock_guard lk(debug_port->mu);
+            debug_port->attached.insert(proc->pid);
+        }
+        set_debugger(*proc, {getpid(), debug_port->id}, debug_port->kill_on_close);
+    }
+
     put_word(c.arg(0), handles().insert(proc, paccess ? paccess : 0x1FFFFF));
     put_word(c.arg(1), handles().insert(th, taccess ? taccess : 0x1FFFFF));
     if (client_id) {
@@ -494,7 +541,7 @@ NTSYS(NtCreateUserProcess) {
         *gp<u64>(client_id + 8) = th->tid;
     }
     if (image_info) std::memcpy(gp<void>(image_info), &proc->image, sizeof(proc->image));
-    if (teb_out) *gp<u64>(teb_out) = 0;
+    if (teb_out) *gp<u64>(teb_out) = th->teb;
     if (ci) {
         set_create_state(ci, PsCreateSuccess);
         std::memset(gp<void>(ci + 0x10), 0, 0x48);

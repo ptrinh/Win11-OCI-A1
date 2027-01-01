@@ -22,6 +22,7 @@
 #include "oldcpu.hpp"
 #include "syscall.hpp"
 #include "thread.hpp"
+#include "nt/debug.hpp"
 #include "unaligned.hpp"
 #include "vm.hpp"
 
@@ -80,8 +81,8 @@ void context_to_uc(const Context& c, ucontext_t* uc) {
         uc->uc_mcontext.regs[30] = c.X[30];
         uc->uc_mcontext.sp = c.Sp;
         uc->uc_mcontext.pc = c.Pc;
-        // Only the condition flags come from user mode.
-        uc->uc_mcontext.pstate = (uc->uc_mcontext.pstate & ~0xF0000000ull) | (c.Cpsr & 0xF0000000u);
+        // Only the condition flags and single-step flag come from user mode.
+        uc->uc_mcontext.pstate = (uc->uc_mcontext.pstate & ~0xF0200000ull) | (c.Cpsr & 0xF0200000u);
     }
     const bool all = (fl & CONTEXT_FLOATING_POINT) == CONTEXT_FLOATING_POINT;
     if (all || (fl & CONTEXT_FLOATING_POINT_X64) == CONTEXT_FLOATING_POINT_X64) {
@@ -115,6 +116,8 @@ void raise_exception(ucontext_t* uc, const ExceptionRecord& rec) {
     std::memcpy(gp<void>(sp + 0x3B0), &rec, sizeof(rec));
     uc->uc_mcontext.sp = sp;
     uc->uc_mcontext.pc = g_ntdll.KiUserExceptionDispatcher;
+    uc->uc_mcontext.regs[0] = sp + 0x3B0;  // X0 = PEXCEPTION_RECORD
+    uc->uc_mcontext.regs[1] = sp;          // X1 = PCONTEXT
 }
 
 extern std::atomic<u32> g_faults[3];
@@ -391,6 +394,7 @@ static void raise_code_written(ucontext_t* uc, u64 addr) {
 
 // Of what the kernel wrote to for the program the translator hears afterwards, one page after the other.
 static void tell_translator(ucontext_t* uc) {
+    take_wrote_code();
     if (!t_self || t_self->wrote_code.empty()) return;
     const u64 page = t_self->wrote_code.back();
     t_self->wrote_code.pop_back();
@@ -571,46 +575,62 @@ void cpu_exception(ucontext_t* uc, Fault& f) {
         case SIGTRAP: {
             if ((g_ec || g_wow) && run_stopped_store(uc)) return tell_translator(uc);
             if (debug_breakpoint(uc)) return;
-            u32 insn = *gp<u32>(pc);
-            u32 imm = (insn & 0xFFE0001F) == 0xD4200000 ? (insn >> 5) & 0xFFFF : 0;
-            if (imm == 0xF003) {  // __fastfail(code in x0)
-                logf("[fastfail] code %llu at pc=%llx on thread %d", (unsigned long long)uc->uc_mcontext.regs[0],
-                     (unsigned long long)pc, (int)gettid());
-                dump_state(uc, 0);
-                crash_ends(uc, crash_fast_fail(uc->uc_mcontext.regs[0]).c_str(), 0xC0000409);
-                exit_process(0xC0000409);
-            }
-            if (imm == 0xF004) {
-                rec.ExceptionCode = st::INTEGER_DIVIDE_BY_ZERO;
-                uc->uc_mcontext.pc += 4;
-                // Windows' own libraries divide by what they learn of the processor (#461).
-                PN_INFO("[exception] divided by zero on processor %d, whose counter has %llu Hz", sched_getcpu(), (unsigned long long)said_frequency());
-            } else if (imm == 0xF002) {
-                rec.ExceptionCode = 0xC0000420;  // STATUS_ASSERTION_FAILURE
-            } else if ((g_ec || g_wow) && imm >= 0xF800 && imm <= 0xF803) {
-                if (run_split_lock(uc, imm & 3)) return tell_translator(uc);
-                rec.ExceptionCode = st::ACCESS_VIOLATION;
-                rec.NumberParameters = 2;
-                rec.ExceptionInformation[0] = 1;
-                rec.ExceptionInformation[1] = uc->uc_mcontext.regs[0];
-            } else if ((g_ec || g_wow) && imm != 0xF000) {  // the translator has some of its own, which are no breakpoints
-                rec.ExceptionCode = st::ILLEGAL_INSTRUCTION;
+            u64 esr = fault_esr(uc);
+            u32 ec = (esr >> 26) & 0x3F;
+            if (code == TRAP_TRACE || ec == 0x32 || ec == 0x33) {
+                rec.ExceptionCode = st::SINGLE_STEP;
+                uc->uc_mcontext.pstate &= ~0x00200000ull;
             } else {
-                rec.ExceptionCode = st::BREAKPOINT;
-                rec.NumberParameters = 1;
-            }
-            if ((g_ec || g_wow) && (imm == 0xF00E || imm == 0xF00F) && g_verbose >= 1 && g_verbose < 2) {
-                // Programs that the translator runs have these by the thousand, which pushed all else out of the log.
-                static std::atomic<u32> told;
-                const u32 k = told.fetch_add(1, std::memory_order_relaxed);
-                if (k < 8) logf("[exception] brk #0x%x at pc=%llx%s", imm, (unsigned long long)pc, k == 7 ? ", more of the translator's are not logged" : "");
-            } else if (g_verbose >= 1) {
-                logf("[exception] brk #0x%x at pc=%llx", imm, (unsigned long long)pc);
+                u32 insn = AddressSpace::get().readable(pc, 4) ? *gp<u32>(pc) : 0;
+                u32 imm = (insn & 0xFFE0001F) == 0xD4200000 ? (insn >> 5) & 0xFFFF : 0;
+                if (imm == 0xF003) {  // __fastfail(code in x0)
+                    logf("[fastfail] code %llu at pc=%llx on thread %d", (unsigned long long)uc->uc_mcontext.regs[0],
+                         (unsigned long long)pc, (int)gettid());
+                    dump_state(uc, 0);
+                    crash_ends(uc, crash_fast_fail(uc->uc_mcontext.regs[0]).c_str(), 0xC0000409);
+                    exit_process(0xC0000409);
+                }
+                if (imm == 0xF004) {
+                    rec.ExceptionCode = st::INTEGER_DIVIDE_BY_ZERO;
+                    uc->uc_mcontext.pc += 4;
+                    // Windows' own libraries divide by what they learn of the processor (#461).
+                    PN_INFO("[exception] divided by zero on processor %d, whose counter has %llu Hz", sched_getcpu(), (unsigned long long)said_frequency());
+                } else if (imm == 0xF002) {
+                    rec.ExceptionCode = 0xC0000420;  // STATUS_ASSERTION_FAILURE
+                } else if ((g_ec || g_wow) && imm >= 0xF800 && imm <= 0xF803) {
+                    if (run_split_lock(uc, imm & 3)) return tell_translator(uc);
+                    rec.ExceptionCode = st::ACCESS_VIOLATION;
+                    rec.NumberParameters = 2;
+                    rec.ExceptionInformation[0] = 1;
+                    rec.ExceptionInformation[1] = uc->uc_mcontext.regs[0];
+                } else if ((g_ec || g_wow) && imm != 0xF000) {  // the translator has some of its own, which are no breakpoints
+                    rec.ExceptionCode = st::ILLEGAL_INSTRUCTION;
+                } else {
+                    rec.ExceptionCode = st::BREAKPOINT;
+                    rec.NumberParameters = 1;
+                }
+                if ((g_ec || g_wow) && (imm == 0xF00E || imm == 0xF00F) && g_verbose >= 1 && g_verbose < 2) {
+                    // Programs that the translator runs have these by the thousand, which pushed all else out of the log.
+                    static std::atomic<u32> told;
+                    const u32 k = told.fetch_add(1, std::memory_order_relaxed);
+                    if (k < 8) logf("[exception] brk #0x%x at pc=%llx%s", imm, (unsigned long long)pc, k == 7 ? ", more of the translator's are not logged" : "");
+                } else if (g_verbose >= 1) {
+                    logf("[exception] brk #0x%x at pc=%llx", imm, (unsigned long long)pc);
+                }
             }
             break;
         }
     }
     crash_seen(uc, rec);
+    if (debug_notify_exception(uc, rec, true)) {
+        if (rec.ExceptionCode == st::BREAKPOINT && uc->uc_mcontext.pc == pc) {
+            u32 insn = AddressSpace::get().readable(pc, 4) ? *gp<u32>(pc) : 0;
+            if ((insn & 0xFFE0001F) == 0xD4200000) {  // brk #imm
+                uc->uc_mcontext.pc += 4;
+            }
+        }
+        return tell_translator(uc);  // the debugger may have written to code
+    }
     raise_exception(uc, rec);
 }
 

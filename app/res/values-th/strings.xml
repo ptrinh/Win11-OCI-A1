@@ -104,6 +104,7 @@
     <string name="display_scale_auto_value">สเกล: อัตโนมัติ (%1$d%% · %2$d DPI)</string>
     <string name="display_scale_custom_value">สเกล: %1$d%% (%2$d DPI)</string>
     <string name="display_smooth_zoom">ปรับภาพให้เรียบเนียนเมื่อซูม</string>
+    <string name="display_finger_draws">หนึ่งนิ้ววาดและลาก สองนิ้วเลื่อน</string>
     <string name="display_smooth_zoom_about">ภาพขนาดจริง (1:1) จะคมชัดเสมอ ปิดตัวเลือกนี้หากต้องการเห็นพิกเซลคมๆ โดยไม่ปรับให้เรียบแม้ขณะซูมเข้า</string>
     <string name="display_stretch">ยืดภาพให้เต็มหน้าจอ</string>
     <string name="display_stretch_about">สำหรับเกมความละเอียดต่ำ เช่น 640 x 480 ซึ่งไม่เช่นนั้นจะมีแถบดำด้านข้าง รูปทรงจะกว้างขึ้น</string>
@@ -123,9 +124,7 @@
     <string name="display_apply">นำไปใช้</string>
     <string name="display_restart_about">สเกลการแสดงผลใหม่จะมีผลเมื่อรีสตาร์ท Windows</string>
     <string name="bar_mouse">เมาส์</string>
-    <string name="bar_capture">ใช้เมาส์และแทร็กแพดกับ Windows เท่านั้น</string>
     <string name="bar_keys">ใช้แป้นพิมพ์จริงกับ Windows เท่านั้น</string>
-    <string name="capture_on">ตอนนี้ท่าทางสามนิ้วและสี่นิ้วบนแทร็กแพด รวมถึงขอบหน้าจอ ใช้กับ Windows แล้ว แตะหน้าจอหรือปุ่มเมนูบนแถบงานเพื่อให้ตัวชี้กลับมาใช้กับ Android ได้</string>
     <string name="capture_off">เมาส์กลับมาใช้ร่วมกับ Android แล้ว</string>
     <string name="bar_own_window">เปิดในหน้าต่างแยก</string>
     <string name="bar_shortcut">เพิ่มลงในหน้าจอหลัก</string>
@@ -330,4 +329,12 @@
     <string name="external_return_short">โทรศัพท์</string>
     <string name="external_touchpad_title">โหมดทัชแพด</string>
     <string name="external_touchpad_hint">1 นิ้ว: เลื่อนเมาส์ · แตะ: คลิก · 2 นิ้ว: เลื่อนหน้า / คลิกขวา · กดค้าง: ลาก</string>
+
+    <!-- Mouse capture -->
+    <string name="pointer_speed">ความเร็วตัวชี้: %1$d%%</string>
+    <string name="pointer_speed_title">ความเร็วตัวชี้</string>
+    <string name="pointer_speed_description" formatted="false">25-300% ใช้กับเมาส์และแทร็กแพดที่ถูกจับ รวมถึงเมาส์บนหน้าจอสัมผัส โดย 100% คือความเร็วเดิม</string>
+    <string name="pointer_speed_reset" formatted="false">รีเซ็ตเป็น 100%</string>
+    <string name="bar_capture_mouse">จับเมาส์</string>
+    <string name="mouse_capture_on">Windows กำลังจับเมาส์อยู่ หากต้องการเปลี่ยนการตั้งค่า ให้เปิดเมนู PocketNT ด้วยการสัมผัสหรือปุ่มเมนูบนแถบงาน</string>
 </resources>

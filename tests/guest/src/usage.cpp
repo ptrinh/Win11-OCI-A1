@@ -50,4 +50,7 @@ int main() {
     const int more = static_cast<int>(all.ProcessCount) - static_cast<int>(bytes / sizeof(DWORD));
     printf("everything: %d, as many processes as in the list: %d, more threads: %d, more handles: %d\n", counted, more >= -1 && more <= 1,
            all.ThreadCount > all.ProcessCount, all.HandleCount > all.ThreadCount);
+
+    // There is a page file, also where the computer below has no swap
+    printf("more can be committed than there is memory: %d\n", all.CommitLimit > all.PhysicalTotal);
 }

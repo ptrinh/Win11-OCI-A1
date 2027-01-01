@@ -55,8 +55,13 @@ struct Process : Object {
     int ctl = -1;  // control socket
     u64 params = 0;
     u64 main_tid = 0;
+    u64 main_teb = 0;
     SectionImageInformation image{};
     std::u16string command_line;
+    // Until it has a cell, and debugger_of() (nt/debug.cpp) looks there.
+    int debug_host_pid = 0;
+    u64 debug_object_id = 0;
+    bool no_debug_inherit = false;
     bool waitable() const override { return true; }
     u32 status() const;  // PENDING while it runs
     bool signaled(Thread*) const override { return status() != st::PENDING; }
@@ -125,7 +130,9 @@ struct Thread : Object {
 Process& process();
 // Before the kernel writes into the program's memory in a way that must not fault.
 void about_to_write(u64 addr, u64 len);
+void take_wrote_code();  // what was written for other processes becomes this thread's to tell of
 std::shared_ptr<Process> process_ref();
+void end_remote(Process& p, u32 status);  // another process, at once; its debugger hears of it. No lock held.
 extern constinit thread_local Thread* t_self;
 
 // A Windows system call in progress.

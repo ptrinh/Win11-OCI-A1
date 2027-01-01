@@ -389,6 +389,11 @@ final class Setup {
         if (working || page != Page.GET) return;
         long size = WindowsImage.sizeOf(activity, file);
         WindowsImage is = WindowsImage.ofSize(size);
+        if (is == null && size > 0 && WindowsImage.looksIso(activity, file)) {
+            image = WindowsImage.ofIso(size, activity.getResources().getConfiguration().getLocales().get(0));
+            begin(file, false);
+            return;
+        }
         if (is == null) {
             fail(size < 0 ? string(R.string.error_open) : string(R.string.error_other_file, WindowsImage.VERSION), false);
             return;
@@ -494,7 +499,7 @@ final class Setup {
             String[] f = line.split("\t", -1);  // index, id, name, language, architecture, build, type
             if (f.length >= 7 && f[1].equals(WindowsImage.EDITION) && f[6].equals("Client") && f[4].equals("12")) return f[0];
         }
-        throw new IOException(string(R.string.error_other_file, WindowsImage.VERSION));
+        throw new IOException(string(image.iso ? R.string.error_iso_file : R.string.error_other_file, WindowsImage.VERSION));
     }
 
     private void install(Uri file, String edition) throws IOException, InterruptedException {

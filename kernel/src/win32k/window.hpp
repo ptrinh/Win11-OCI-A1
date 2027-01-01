@@ -121,6 +121,7 @@ struct Window {
     i32 over_w = 0, over_h = 0;
     u64 over_by = 0;  // the channel that drew it (dcomp.cpp)
     bool overlays = false;     // of a top-level window: it or a child has that
+    u32 flips = 0;             // how many frames came from a swap chain that flips; they are not the program's to paint again
     svector<Rect> shape;       // SetWindowRgn, relative to the window; empty: a rectangle
     bool has_shape = false;
     u8 layered = 0;            // LWA_COLORKEY 1, LWA_ALPHA 2, per-pixel 4
@@ -154,7 +155,7 @@ struct Window {
     Window* prev() const;
     bool top_level() const;    // a child of the desktop
     Window* top();             // the top-level window this one is in
-    bool layer() const;        // a layered child with a bitmap, in a window that has none: it has its own picture
+    bool layer() const;        // a child with a picture of its own: the desktop's icons, or another program's wallpaper under them
     // WS_EX_NOREDIRECTIONBITMAP, without a caption of ours: where nothing is drawn it is transparent, all zeros.
     bool no_bitmap() const { return (exstyle() & 0x200000) && (style() & WS_CAPTION) != WS_CAPTION; }
     Window* canvas();          // whose picture this one draws into: such a layer's, else the top-level window's
@@ -332,7 +333,7 @@ void post_thread_message(u32 tid, u32 msg, u64 wp, u64 lp);
 // Answers the messages other threads sent to this one; true if there was one of a program's.
 bool receive_sent(Call& c, Queue& q);
 // Takes the next message (as PeekMessage does); with wait, only returns with one.
-bool next_message(Call& c, Queue& q, u64 hwnd, u32 lo, u32 hi, bool remove, Msg& m);
+bool next_message(Call& c, Queue& q, u64 hwnd, u32 lo, u32 hi, bool remove, Msg& m, bool to_client = false);
 // Timers that ran out before `after` do not end the wait.
 void wait_for_message(Queue& q, u64 max_ms = 500, u64 after = 0);
 // Waits until something comes that was not there at `seen`, the queue's ev.seq before it was looked through. For those who
@@ -387,6 +388,8 @@ void erase_now(Call& c, Window* w);
 void damage(const Rect& r);
 Rect shadow_bounds(Rect r);
 void damage(Window* w);  // the whole top-level window
+// What DirectComposition shows on top of w and the windows in it, within r of the screen; `to` has the pixel at left, top in its corner.
+void lay_over(Window* w, const Rect& r, u32* to, i32 pitch, i32 left, i32 top);
 // Where a window can draw: its rectangle or client area, less what covers it.
 std::vector<Rect> visible_region(Window* w, bool whole, bool clip_children, bool clip_siblings = true);
 
@@ -405,6 +408,13 @@ bool draw_icon(Dc& d, u64 hicon, i32 x, i32 y, i32 cx, i32 cy, u32 flags = 3, bo
 u32 pointer_shape();  // the same of the pointer as it is now: 0 as well where the program has hidden it
 bool pointer_held();  // a game turns its view with the mouse: it hides the pointer, and keeps it in one place
 u32 cursor_shape(u64 hcursor);  // an IDC_* number, 0 for none, 1 for a program's own
+// A pointer as a picture, for one that is a program's own: its colours, and where in it the pointer points.
+struct PointerPicture {
+    i32 w = 0, h = 0, x = 0, y = 0;
+    std::vector<u32> bgra;
+};
+bool pointer_picture(PointerPicture& out);  // of the pointer as it is now
+u64 system_cursor(u32 id);      // the handle that LoadCursor gives for an IDC_* number
 i32 icon_pixels(u64 hicon, std::vector<u32>& bgra);  // its width and height, 0 if it has none
 
 // ---- menus (menu.cpp) ---------------------------------------------------------------------
@@ -521,7 +531,7 @@ bool raw_mouse_only();                 // the same answer for the mouse, without
 bool raw_key(u8 vk, u32 scan, bool down);
 void raw_pad(int i, u32 seq);  // a game controller has another state (nt/pad.cpp)
 void raw_pad_came(int i, bool there);
-void raw_gone(u32 tid);
+void raw_gone(u32 pid);
 // One line of input from outside (host.cpp): see the format there.
 void input_line(const std::string& line);
 void check_leave(i32 x, i32 y, Window* now);  // the pointer is on `now`: tells the window it was on, if that asked

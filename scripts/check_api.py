@@ -48,6 +48,7 @@ GUARDED = {
     "android/app/ApplicationExitInfo.getStatus()I",
     "android/app/ApplicationExitInfo.getTimestamp()J",
     "android/view/WindowManager$LayoutParams.setKeyboardCaptureEnabled(Z)V",
+    "android/view/View.requestPointerCapture(I)V",
     "android/app/LocaleConfig.<init>(Landroid/content/Context;)V",
     "android/app/LocaleConfig.getSupportedLocales()Landroid/os/LocaleList;",
     "android/app/LocaleManager.getApplicationLocales()Landroid/os/LocaleList;",

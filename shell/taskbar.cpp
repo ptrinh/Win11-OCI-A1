@@ -41,7 +41,7 @@ static UINT g_shell_hook;
 static int g_edge;  // left free at both sides
 
 // What is where, from the left; the last ones from the right.
-enum class Part { None, Start, Tasks, Menu, Window, Overflow, Tray, Clock, Desktop };
+enum class Part { None, Start, Tasks, Menu, Window, Overflow, Tray, Battery, Clock, Desktop };
 struct Place {
     Part part = Part::None;
     int index = 0;
@@ -66,12 +66,27 @@ static void read_align() {
     g_middle = !RegGetValueW(HKEY_CURRENT_USER, kAdvanced, kAlign, RRF_RT_REG_DWORD, nullptr, &v, &size) && v == 1;
 }
 
+// The phone's battery: what is left of it and whether it is charged, or -1 where there is none.
+static int g_battery = -1;
+static bool g_charging;
+
+static bool look_at_battery() {
+    SYSTEM_POWER_STATUS s{};
+    const bool there = GetSystemPowerStatus(&s) && !(s.BatteryFlag & 128) && s.BatteryLifePercent <= 100;
+    const int left = there ? s.BatteryLifePercent : -1;
+    const bool charging = there && s.ACLineStatus == 1;
+    if (left == g_battery && charging == g_charging) return false;
+    g_battery = left;
+    g_charging = charging;
+    return true;
+}
+
 static RECT rect_of(Place p) {
     RECT all = bar();
-    int button = px(46), end = px(10), clock = px(88), icon = px(30), tray = tray::on_bar() * icon;
+    const int button = px(46), end = px(10), clock = px(88), icon = px(30), tray = tray::on_bar() * icon, battery = g_battery < 0 ? 0 : icon;
     all.right -= g_edge;
     const int arrow = tray::count() > tray::on_bar() ? icon : 0;
-    int right = all.right - end - clock - tray - arrow - px(4), first = g_edge;
+    int right = all.right - end - clock - battery - tray - arrow - px(4), first = g_edge;
     const int n = static_cast<int>(g_buttons.size()), room = right - first - 3 * button - px(4), each = std::min(px(172), n ? room / n : room);
     if (g_middle) {
         const int wide = 3 * button + (n ? px(4) + n * each : 0);
@@ -83,9 +98,10 @@ static RECT rect_of(Place p) {
         case Part::Menu: return {first + 2 * button, 0, first + 3 * button, all.bottom};
         case Part::Desktop: return {all.right - end, 0, all.right, all.bottom};
         case Part::Clock: return {all.right - end - clock, 0, all.right - end, all.bottom};
-        case Part::Overflow: return {all.right - end - clock - tray - arrow, 0, all.right - end - clock - tray, all.bottom};
+        case Part::Battery: return {all.right - end - clock - battery, 0, all.right - end - clock, all.bottom};
+        case Part::Overflow: return {all.right - end - clock - battery - tray - arrow, 0, all.right - end - clock - battery - tray, all.bottom};
         case Part::Tray: {
-            int x = all.right - end - clock - tray + p.index * icon;
+            int x = all.right - end - clock - battery - tray + p.index * icon;
             return {x, 0, x + icon, all.bottom};
         }
         case Part::Window: {
@@ -102,7 +118,7 @@ static Place place_at(int x) {
         RECT r = rect_of(p);
         return x >= r.left && x < r.right;
     };
-    for (Part p : {Part::Start, Part::Tasks, Part::Menu, Part::Desktop, Part::Clock, Part::Overflow})
+    for (Part p : {Part::Start, Part::Tasks, Part::Menu, Part::Desktop, Part::Clock, Part::Battery, Part::Overflow})
         if (in({p})) return {p};
     for (int i = 0; i < tray::on_bar(); i++)
         if (in({Part::Tray, i})) return {Part::Tray, i};
@@ -316,6 +332,13 @@ static void draw(HDC to) {
         c.icon(tray::icon(i), (r.left + r.right - side) / 2, (r.bottom - side) / 2, side);
     }
 
+    if (g_battery >= 0) {
+        const int tenth = (g_battery + 5) / 10;
+        const wchar_t full = g_charging ? 0xEA93 : 0xE83F, nine = g_charging ? 0xE83E : 0xE859;
+        const wchar_t empty = g_charging ? 0xE85A : 0xE850;
+        c.symbol(tenth >= 10 ? full : tenth == 9 ? nine : static_cast<wchar_t>(empty + tenth), rect_of({Part::Battery}), ui::kText, 16);
+    }
+
     wchar_t time[40], date[40];
     GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, nullptr, nullptr, time, 40);
     GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, nullptr, nullptr, date, 40, nullptr);
@@ -344,6 +367,7 @@ static void show_tip_here() {
         case Part::Window: title_of(g_buttons[g_hover.index].window, text); break;
         case Part::Overflow: lstrcpynW(text, ui::word(ui::Word::HiddenIcons), 128); break;
         case Part::Tray: lstrcpynW(text, tray::tip(g_hover.index), 128); break;
+        case Part::Battery: wsprintfW(text, L"%d%%", g_battery); break;
         case Part::Clock: GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_LONGDATE, nullptr, nullptr, text, 128, nullptr); break;
         default: break;
     }
@@ -501,6 +525,7 @@ static void click(Place p, POINT at) {
         case Part::Tasks: switcher::toggle(); break;
         case Part::Menu: ui::to_android(L"menu", L""); break;
         case Part::Desktop: show_desktop(); break;
+        case Part::Battery: ShellExecuteW(nullptr, nullptr, L"control.exe", L"powercfg.cpl", nullptr, SW_SHOWNORMAL); break;
         case Part::Clock: tray::toggle_list(); break;
         case Part::Overflow: {
             const RECT r = rect_of(p);
@@ -598,7 +623,7 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_ERASEBKGND: return 1;
         case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
         case WM_TIMER:
-            if (tray::tidy()) changed();
+            if (bool news = tray::tidy(); look_at_battery() || news) changed();
             look_again();
             tell_reach();
             files::look_at_drives();

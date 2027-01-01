@@ -600,7 +600,7 @@ bool AddressSpace::make_private(u64 start, u64 end) {
     return true;
 }
 
-NTSTATUS AddressSpace::protect(u64& base, u64& size, u32 prot, u32& old_prot) {
+NTSTATUS AddressSpace::protect(u64& base, u64& size, u32 prot, u32& old_prot, bool image_cow) {
     prot = without_targets(prot);
     if (!valid_protection(prot)) return st::INVALID_PAGE_PROTECTION;
     std::lock_guard lk(mu_);
@@ -617,10 +617,51 @@ NTSTATUS AddressSpace::protect(u64& base, u64& size, u32 prot, u32& old_prot) {
     }
     if (prot & (PAGE_WRITECOPY | PAGE_EXECUTE_WRITECOPY) && !make_private(start, end)) return st::NO_MEMORY;
     const int host = host_prot(prot);
-    if (mprotect(reinterpret_cast<void*>(start), end - start, host) != 0 &&
-        !(errno == EACCES && host & PROT_EXEC && allocs_.at(ab).type == MEM_IMAGE && detach_from_file(start, end, host)))
-        return st::INVALID_PAGE_PROTECTION;
-    apply(start, end, MEM_COMMIT, prot);
+    const u32 mode = prot & 0xFF;
+    // Track the *first* actual write to private PE32 image data. Explicitly
+    // restoring WRITECOPY on an already copied page reports READWRITE on Windows.
+    bool tracked = image_cow;
+    if (!tracked && has_image_cow_ && (mode == PAGE_WRITECOPY || mode == PAGE_READWRITE)) {
+        auto j = regions_.upper_bound(start);
+        if (j != regions_.begin()) --j;
+        for (; j != regions_.end() && j->first < end; ++j)
+            tracked |= j->second.image_cow;
+    }
+    if (tracked && (mode == PAGE_WRITECOPY || mode == PAGE_READWRITE)) {
+        split_at(start);
+        split_at(end);
+        auto first = regions_.lower_bound(start), last = regions_.lower_bound(end);
+        for (auto j = first; j != last; ++j) {
+            const bool cow = image_cow || j->second.image_cow;
+            const int hp = cow && !j->second.image_cow_written ? host & ~PROT_WRITE : host;
+            if (mprotect(reinterpret_cast<void*>(j->first), j->second.end - j->first, hp) != 0) {
+                // Restore all successfully changed ranges before leaving.
+                for (auto undo = first; undo != j; ++undo) {
+                    int previous = host_prot(undo->second.prot);
+                    if (undo->second.image_cow && !undo->second.image_cow_written &&
+                        ((undo->second.prot & 0xFF) == PAGE_WRITECOPY || (undo->second.prot & 0xFF) == PAGE_READWRITE))
+                        previous &= ~PROT_WRITE;
+                    mprotect(reinterpret_cast<void*>(undo->first), undo->second.end - undo->first, previous);
+                    for (auto c = clean_.lower_bound(undo->first); c != clean_.end() && *c < undo->second.end; ++c)
+                        mprotect(reinterpret_cast<void*>(*c), kPage, previous & ~PROT_WRITE);
+                }
+                return st::INVALID_PAGE_PROTECTION;
+            }
+        }
+        apply(start, end, MEM_COMMIT, prot);
+        for (auto j = first; j != last; ++j) {
+            if (image_cow) { j->second.image_cow = true; has_image_cow_ = true; }
+            // Windows reports WRITECOPY even after an explicit READWRITE
+            // request on a still-shared image page. A copied page stays READWRITE.
+            if (j->second.image_cow)
+                j->second.prot = (prot & ~0xFFu) | (j->second.image_cow_written ? PAGE_READWRITE : PAGE_WRITECOPY);
+        }
+    } else {
+        if (mprotect(reinterpret_cast<void*>(start), end - start, host) != 0 &&
+            !(errno == EACCES && host & PROT_EXEC && allocs_.at(ab).type == MEM_IMAGE && detach_from_file(start, end, host)))
+            return st::INVALID_PAGE_PROTECTION;
+        apply(start, end, MEM_COMMIT, prot);
+    }
     if (prot & (PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))
         for (auto j = regions_.lower_bound(start); j != regions_.end() && j->first < end; ++j) j->second.changed = true;
     base = start;
@@ -867,9 +908,48 @@ bool AddressSpace::allowed_since(u64 addr, int access) {
     const u64 page = align_down(addr, kPage);
     auto it = regions_.upper_bound(page);
     if (it == regions_.begin() || (--it)->second.end <= page || it->second.state != MEM_COMMIT) return false;
-    const int host = host_prot(it->second.prot);
+    int host = host_prot(it->second.prot);
+    if (it->second.image_cow && !it->second.image_cow_written && ((it->second.prot & 0xFF) == PAGE_WRITECOPY || (it->second.prot & 0xFF) == PAGE_READWRITE) && !(it->second.prot & PAGE_GUARD)) {
+        if (access == PROT_WRITE) {
+            const u32 prot = (it->second.prot & ~0xFFu) | PAGE_READWRITE;
+            if (!protect_page(page, host, false)) return false;
+            apply(page, page + kPage, MEM_COMMIT, prot);
+            regions_.at(page).image_cow_written = true;
+            return true;
+        }
+        host &= ~PROT_WRITE;
+    }
     // Set once more, so that it cannot be stopped here for ever.
     return host & access && protect_page(page, host, clean_.count(page));
+}
+
+bool AddressSpace::open_image_cow(u64 addr, u64 len) {
+    if (!has_image_cow_ || !len || addr > ~0ull - len || addr + len > ~0ull - (kPage - 1)) return false;
+    bool opened = false;
+    const u64 start = align_down(addr, kPage), end = align_up(addr + len, kPage);
+    std::lock_guard lk(mu_);
+    for (u64 page = start; page < end;) {
+        auto it = regions_.upper_bound(page);
+        if (it == regions_.begin() || std::prev(it)->second.end <= page) {
+            if (it == regions_.end()) break;
+            page = it->first;
+            continue;
+        }
+        --it;
+        const u64 next = std::min(end, it->second.end);
+        if (it->second.state == MEM_COMMIT && it->second.image_cow && !it->second.image_cow_written &&
+            ((it->second.prot & 0xFF) == PAGE_WRITECOPY || (it->second.prot & 0xFF) == PAGE_READWRITE) &&
+            !(it->second.prot & PAGE_GUARD)) {
+            const u32 prot = (it->second.prot & ~0xFFu) | PAGE_READWRITE;
+            if (mprotect(reinterpret_cast<void*>(page), next - page, host_prot(prot)) == 0) {
+                apply(page, next, MEM_COMMIT, prot);
+                regions_.at(page).image_cow_written = true;
+                opened = true;
+            }
+        }
+        page = next;
+    }
+    return opened;
 }
 
 bool AddressSpace::clear_guard(u64 addr) {
@@ -880,7 +960,9 @@ bool AddressSpace::clear_guard(u64 addr) {
     --it;
     if (it->second.end <= page || it->second.state != MEM_COMMIT || !(it->second.prot & PAGE_GUARD)) return false;
     u32 prot = it->second.prot & ~PAGE_GUARD;
-    mprotect(reinterpret_cast<void*>(page), kPage, host_prot(prot));
+    int host = host_prot(prot);
+    if (it->second.image_cow && !it->second.image_cow_written && ((prot & 0xFF) == PAGE_WRITECOPY || (prot & 0xFF) == PAGE_READWRITE)) host &= ~PROT_WRITE;
+    mprotect(reinterpret_cast<void*>(page), kPage, host);
     apply(page, page + kPage, MEM_COMMIT, prot);
     return true;
 }

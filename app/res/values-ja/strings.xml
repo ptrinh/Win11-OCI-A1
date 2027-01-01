@@ -104,6 +104,7 @@
     <string name="display_scale_auto_value">拡大率: 自動（%1$d%% · %2$d DPI）</string>
     <string name="display_scale_custom_value">拡大率: %1$d%%（%2$d DPI）</string>
     <string name="display_smooth_zoom">ズーム時になめらかに表示</string>
+    <string name="display_finger_draws">1 本指で描画とドラッグ、2 本指でスクロール</string>
     <string name="display_smooth_zoom_about">等倍（1:1）表示は常にくっきりしています。オフにすると、拡大時もピクセルをぼかさずそのまま表示します。</string>
     <string name="display_stretch">画像を画面全体に引き伸ばす</string>
     <string name="display_stretch_about">640 x 480 などの低解像度のゲーム向けです。オフのときは左右が黒くなります。形は横に広がります。</string>
@@ -123,9 +124,7 @@
     <string name="display_apply">適用</string>
     <string name="display_restart_about">新しい拡大率は、Windows の再起動後に有効になります。</string>
     <string name="bar_mouse">マウス</string>
-    <string name="bar_capture">マウスとトラックパッドを Windows 専用にする</string>
     <string name="bar_keys">物理キーボードを Windows 専用にする</string>
-    <string name="capture_on">トラックパッドの 3 本指・4 本指の操作と画面の端は、Windows 専用になりました。ポインターを Android に戻すには、画面かタスク バーのメニュー ボタンをタップしてください。</string>
     <string name="capture_off">マウスを再び Android でも使えるようになりました。</string>
     <string name="bar_own_window">別のウィンドウで開く</string>
     <string name="bar_shortcut">ホーム画面に追加</string>
@@ -330,4 +329,12 @@
     <string name="external_return_short">スマートフォン</string>
     <string name="external_touchpad_title">タッチパッドモード</string>
     <string name="external_touchpad_hint">1 本指: 移動 · タップ: クリック · 2 本指: スクロール / 右クリック · 長押し: ドラッグ</string>
+
+    <!-- Mouse capture -->
+    <string name="pointer_speed">ポインター速度：%1$d%%</string>
+    <string name="pointer_speed_title">ポインター速度</string>
+    <string name="pointer_speed_description" formatted="false">25-300%。キャプチャ中のマウス、トラックパッド、タッチ画面のマウスに適用します。100% が元の速度です。</string>
+    <string name="pointer_speed_reset" formatted="false">100% に戻す</string>
+    <string name="bar_capture_mouse">マウスをキャプチャ</string>
+    <string name="mouse_capture_on">マウスは Windows にキャプチャされています。設定を変更するには、画面をタッチするかタスクバーのメニューボタンで PocketNT メニューを開いてください。</string>
 </resources>

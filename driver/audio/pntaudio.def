@@ -1,5 +1,7 @@
 LIBRARY pntaudio.dll
 EXPORTS
+    PntMediaKeys @10 NONAME
+    PntNoMediaKeys @11 NONAME
     ActivateAudioInterfaceAsync = PntActivateAudioInterfaceAsync @17
     PntDevicePart @21 NONAME
     PntDevicePartInterface @27 NONAME

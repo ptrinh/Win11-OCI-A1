@@ -5,6 +5,7 @@
 #include <dxgi1_4.h>
 
 #include <cstdio>
+#include <cstring>
 
 struct FromMemory {
     void *memory;
@@ -78,7 +79,13 @@ static void statistics(const char *what, DXGI_SWAP_EFFECT effect, D3D_DRIVER_TYP
         if (o) o->GetFrameStatistics(&s);
         if (media) media->GetFrameStatisticsMedia(&m);
     }
-    printf("%s: statistics are answered: %d, media %d, output %d\n", what, answers, media != nullptr, o != nullptr);
+    // The display is on the GPU, and without one on the adapter that WARP is: only then this swap chain is on an output.
+    IDXGIAdapter *shown = nullptr;
+    DXGI_ADAPTER_DESC ours{}, first{};
+    a->GetDesc(&ours);
+    if (SUCCEEDED(f->EnumAdapters(0, &shown))) shown->GetDesc(&first);
+    const bool on_it = shown && !memcmp(&ours.AdapterLuid, &first.AdapterLuid, sizeof(LUID));
+    printf("%s: statistics are answered: %d, media %d, output as it should be %d\n", what, answers, media != nullptr, (o != nullptr) == on_it);
     fflush(stdout);
     if (full) sc->SetFullscreenState(FALSE, nullptr);
     DestroyWindow(h);

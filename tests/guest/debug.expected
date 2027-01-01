@@ -1,0 +1,7 @@
+debug object: 0, for itself c0000022, debugged 0
+a child: debugged 1, flags 0
+process 1, first 1, DLLs 1, breakpoint 1, exception 1, thread 1, its end 1, end 1 with 7
+ended from outside: breakpoint 1, end 1 with 77
+attached 1: process 1, first 1, DLLs 1, breakpoint 1, debugged 1
+let go 1: debugged 0, runs 1
+[exit 0]

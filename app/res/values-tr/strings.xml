@@ -122,6 +122,7 @@
     <string name="display_scale_auto_value">Ölçek: Otomatik (%1$d%% · %2$d DPI)</string>
     <string name="display_scale_custom_value">Ölçek: %1$d%% (%2$d DPI)</string>
     <string name="display_smooth_zoom">Yakınlaştırmada yumuşak ölçekleme</string>
+    <string name="display_finger_draws">Tek parmak çizer ve sürükler, iki parmak kaydırır</string>
     <string name="display_smooth_zoom_about">1:1 görünüm her zaman nettir. Yakınlaştırıldığında da keskin pikseller için kapatın.</string>
     <string name="display_stretch">Görüntüyü tüm ekrana uzat</string>
     <string name="display_stretch_about">640 x 480 gibi düşük çözünürlüklü oyunlar için; yoksa kenarlar siyah kalır. Şekiller genişler.</string>
@@ -141,9 +142,7 @@
     <string name="display_apply">Uygula</string>
     <string name="display_restart_about">Yeni görüntü ölçeği Windows yeniden başlatıldığında geçerli olur.</string>
     <string name="bar_mouse">Fare</string>
-    <string name="bar_capture">Fare ve dokunmatik yüzeyi yalnızca Windows için kullan</string>
     <string name="bar_keys">Fiziksel klavyeyi yalnızca Windows için kullan</string>
-    <string name="capture_on">Dokunmatik yüzeydeki üç ve dört parmak hareketleri ile ekran kenarları artık Windows\'a gider. İmleci geri almak için ekrana veya görev çubuğundaki menü düğmesine dokunun.</string>
     <string name="capture_off">Fare yeniden Android ile paylaşılıyor.</string>
     <string name="bar_own_window">Ayrı pencere</string>
     <string name="bar_shortcut">Ana ekrana ekle</string>
@@ -362,4 +361,12 @@
     <string name="external_return_short">Telefon</string>
     <string name="external_touchpad_title">Dokunmatik yüzey modu</string>
     <string name="external_touchpad_hint">1 parmak: hareket · Dokunma: tıklama · 2 parmak: kaydırma / sağ tıklama · Basılı tutma: sürükleme</string>
+
+    <!-- Mouse capture -->
+    <string name="pointer_speed">İşaretçi hızı: %1$d%%</string>
+    <string name="pointer_speed_title">İşaretçi hızı</string>
+    <string name="pointer_speed_description" formatted="false">25-300%. Yakalanan fare, dokunmatik yüzey ve dokunmatik ekran faresi için geçerlidir. 100% özgün hızdır.</string>
+    <string name="pointer_speed_reset" formatted="false">100% değerine sıfırla</string>
+    <string name="bar_capture_mouse">Fareyi yakala</string>
+    <string name="mouse_capture_on">Fare Windows tarafından yakalanıyor. Ayarı değiştirmek için dokunarak veya görev çubuğundaki menü düğmesiyle PocketNT menüsünü açın.</string>
 </resources>

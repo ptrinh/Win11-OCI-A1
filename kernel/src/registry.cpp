@@ -1282,7 +1282,7 @@ static void add_devices(RegNode& n) {
             if (RegNode* k = same_name(d.cls, n.name) ? &ensure(n, d.driver_key.substr(d.cls.size() + 1), true) : nullptr; k && k->values.empty()) {
                 add_text(*k, d.driver);
                 if (same_name(n.name, u"{4d36e968-e325-11ce-bfc1-08002be10318}") && win32k::gpu_enabled()) {
-                    const u64 dedicated = std::min<u64>(host_memory().total / 8, 1ull << 30) & ~u64{0xFFFFF};
+                    const u64 dedicated = win32k::gpu_dedicated_memory();
                     k->values.push_back({u"HardwareInformation.qwMemorySize", 11, std::vector<u8>(reinterpret_cast<const u8*>(&dedicated), reinterpret_cast<const u8*>(&dedicated) + 8)});
                 }
             }
@@ -1305,6 +1305,27 @@ void reg_devices_changed(const std::vector<ListedDevice>& before) {
     if (const auto k = at(u"Enum")) add_devices(*k);
     for (const ListedDevice& d : *now)
         if (const auto k = listed(before, d) ? nullptr : at(u"Control\\Class\\" + d.cls)) add_devices(*k);
+}
+
+static std::vector<std::u16string> g_adapters;  // those that have their keys
+
+void reg_add_adapters() {
+    const auto all = interfaces();
+    RegistryLock lk;
+    for (auto& i : all) {
+        if (std::find(g_adapters.begin(), g_adapters.end(), i.guid) != g_adapters.end()) continue;
+        g_adapters.push_back(i.guid);
+        std::shared_ptr<RegNode> nic;
+        bool created, there = true;
+        for (const char16_t* stack : {u"Tcpip6", u"Tcpip"})
+            there &= nt_success(reg_create(u"\\REGISTRY\\MACHINE\\SYSTEM\\CurrentControlSet\\Services\\" + std::u16string(stack) + u"\\Parameters\\Interfaces\\" + i.guid,
+                                           reg::OPTION_VOLATILE, u"", nic, created));
+        if (!there || i.type == 24 || reg_value(*nic, u"NameServer")) continue;  // one that a person set stays
+        const u32 off = 0;
+        reg_set_value(*nic, u"EnableDHCP", reg::REG_DWORD, reinterpret_cast<const u8*>(&off), sizeof off);
+        reg_set_value(*nic, u"NameServer", reg::REG_SZ, reinterpret_cast<const u8*>(kNameServerText), sizeof kNameServerText);
+        PN_INFO("[registry] %s came: it has the name server, too", i.name.c_str());
+    }
 }
 
 static void load_hive(RegNode& n);
@@ -1641,6 +1662,13 @@ static void fix_software_classes() {
         command(with, u"with");
     }
     drop_key(ensure(ensure(all, u"shellex", false), u"ContextMenuHandlers", false), u"Open With");
+    // Programs that ask for it themselves, or open a file that nothing is registered for: shell32 makes this class.
+    const std::u16string launcher = u"{B6EFE5F2-05F9-4B51-9562-D392EF984671}";
+    RegNode& server = ensure(ensure(ensure(*classes, u"CLSID", false), launcher, false), u"LocalServer32", false);
+    set_sz(server, u"", ours + u"with");
+    for (const char16_t* at : {u"\\REGISTRY\\MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\OpenWith",
+                               u"\\REGISTRY\\MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\OpenWith"})
+        if (RegNode* key = nullptr; nt_success(walk(split(at), split(at).size(), false, key))) set_sz(*key, u"OpenWithLauncher", launcher);
     // These have a type with a program that is not in the image, such as Media Player, or with none at all: then the
     // first verb there is would run, which is to print a picture.
     const bool viewer = program_there(u"\"%ProgramFiles%\\Windows Photo Viewer\\PhotoViewer.dll\"");
@@ -1779,7 +1807,7 @@ static void load_display_keys() {
         const std::u16string ver = u"10." + widen(std::to_string(g_config.build)) + u".1.0";
         const std::u16string bios = hw.valid ? u"PocketNT Vulkan " + widen(hw.driver_name + (hw.driver_info.empty() ? "" : " " + hw.driver_info))
                                              : std::u16string(u"PocketNT");
-        const u64 dedicated = std::min<u64>(host_memory().total / 8, 1ull << 30) & ~u64{0xFFFFF};
+        const u64 dedicated = win32k::gpu_dedicated_memory();
         const std::u16string video_key = u"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\Video\\{504E5400-0001-4000-8000-000000000002}\\0000";
 
         if (RegNode* hw_node = reg_child(*machine, u"HARDWARE")) {
@@ -2444,9 +2472,10 @@ void registry_init(const std::string& root, const std::u16string& user_sid) {
         RegNode& nics = ensure(ensure(ensure(services, stack, false), u"Parameters", false), u"Interfaces", false);
         for (auto& i : interfaces()) {
             RegNode& nic = ensure(nics, i.guid, true);
+            if (stack[5]) g_adapters.push_back(i.guid);
             if (i.type == 24 || stack[5]) continue;
             set_dword(nic, u"EnableDHCP", 0);
-            set_sz(nic, u"NameServer", u"192.0.2.53");
+            set_sz(nic, u"NameServer", kNameServerText);
         }
     }
 

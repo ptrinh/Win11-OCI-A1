@@ -49,6 +49,10 @@ struct BootSpec {
     // Set for a child: the parent's console state, so both agree on the screen.
     bool child = false;
     u64 parent_pid = 0;
+    bool debug = false;
+    int debug_host_pid = 0;
+    u64 debug_object_id = 0;
+    bool no_debug_inherit = false;
     u64 token = 0;  // token_state()
     u64 protection = 0;  // PS_PROTECTION: what the service manager started it as. Services ask; nothing is kept from others.
     int cursor_x = -1, cursor_y = -1;
@@ -89,13 +93,18 @@ bool vulkan_available();
 bool vulkan_offered();  // whether programs are told of it: not with POCKETNT_VULKAN=0
 int spawn_vulkan(const std::vector<int>& fds);
 
+// Starts the Android media decoder with its control socket, transfer memfd and log.
+bool video_available();
+int spawn_video(const std::vector<int>& fds);
+
 // ---- in a child ----
 
 // Reads the BootSpec from the control socket (fd 3). False if this is not a child.
 bool child_read_spec(BootSpec& s);
 bool is_child();
-void child_report_ready(u64 peb, u64 params, u64 tid);
+void child_report_ready(u64 peb, u64 params, u64 tid, u64 teb = 0, u64 image_base = 0);
 void child_wait_resume();
+bool child_wake_resume();
 void child_report_exit(u32 status);
 
 // Calls into another process's kernel (ke.hpp).
@@ -107,6 +116,24 @@ enum class RpcOp : u32 {
     ConsoleControl,    // (event): runs its console control handlers
     MapView,           // a section, (base, offset, size, type, prot, zero_bits)
     UnmapView,         // (address, keep the placeholder)
+    OpenImageCow,      // (address, length): prepare private image pages for a remote write
+    SuspendThread,
+    ResumeThread,
+    GetContextThread,
+    SetContextThread,
+    SuspendProcess,
+    ResumeProcess,
+    DebugPostEvent,
+    DebugContinue,
+    DebugAttach,
+    DebugDetach,
+    DebugGetModules,
+    DebugGetThreads,
+    FlushInstructionCache,
+    CreateThread,
+    TerminateThread,
+    ReadMemory,
+    WriteMemory,
 };
 
 // Descriptor numbers in a child: 0-2 the terminal, then these, then the inherited ones.
@@ -117,6 +144,8 @@ struct ReadyMsg {
     u32 magic = 0x59444552;  // "REDY"
     u32 pad = 0;
     u64 peb = 0, params = 0, tid = 0;
+    u64 teb = 0;
+    u64 image_base = 0;
 };
 struct ExitMsg {
     u32 magic = 0x54495845;  // "EXIT"

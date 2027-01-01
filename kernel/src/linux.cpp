@@ -442,7 +442,10 @@ bool linux_no_counter() {
     return none;
 }
 
-void linux_allow_peers() { prctl(PR_SET_PTRACER, -1ul, 0, 0, 0); }  // fails without Yama, where it is not needed
+void linux_allow_peers() {
+    prctl(PR_SET_DUMPABLE, 1, 0, 0, 0);
+    prctl(PR_SET_PTRACER, -1ul, 0, 0, 0);  // fails without Yama, where it is not needed
+}
 
 std::string linux_zone() { return zone().name; }
 

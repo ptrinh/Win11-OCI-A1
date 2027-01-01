@@ -1013,6 +1013,7 @@ NTSTATUS pipe_fsctl(Call& c, const std::shared_ptr<File>& file, u32 code, u64 in
             while (!write_once(f, in, in_len, sent, s)) wait_ready(f.fd, POLLOUT);
             if (!nt_success(s)) return s;
             completed = true;
+            about_to_write(out, out_len);
             if (f.synchronous()) {
                 while (!read_once(f, out, out_len, s, info, true)) wait_ready(f.fd, POLLIN);
                 return finish_now(c, file, s, info);

@@ -122,6 +122,7 @@
     <string name="display_scale_auto_value">Échelle : auto (%1$d%% · %2$d DPI)</string>
     <string name="display_scale_custom_value">Échelle : %1$d%% (%2$d DPI)</string>
     <string name="display_smooth_zoom">Lisser l\'image lors du zoom</string>
+    <string name="display_finger_draws">Un doigt dessine et fait glisser, deux font défiler</string>
     <string name="display_smooth_zoom_about">En taille réelle (1:1), l\'image est toujours nette. Désactivez cette option pour voir des pixels nets, sans lissage, même en zoomant.</string>
     <string name="display_stretch">Étirer l\'image sur tout l\'écran</string>
     <string name="display_stretch_about">Pour les jeux en petite résolution comme 640 x 480, qui laissent sinon du noir sur les côtés. Les formes s\'élargissent.</string>
@@ -141,9 +142,7 @@
     <string name="display_apply">Appliquer</string>
     <string name="display_restart_about">La nouvelle échelle sera appliquée au redémarrage de Windows.</string>
     <string name="bar_mouse">Souris</string>
-    <string name="bar_capture">Souris et pavé tactile pour Windows seulement</string>
     <string name="bar_keys">Clavier physique pour Windows seulement</string>
-    <string name="capture_on">Les gestes à trois et quatre doigts sur le pavé tactile et les bords de l\'écran sont maintenant réservés à Windows. Touchez l\'écran ou le bouton de menu de la barre des tâches pour récupérer le pointeur.</string>
     <string name="capture_off">La souris est de nouveau partagée avec Android.</string>
     <string name="bar_own_window">Fenêtre séparée</string>
     <string name="bar_shortcut">Ajouter à l\'écran d\'accueil</string>
@@ -362,4 +361,12 @@
     <string name="external_return_short">Téléphone</string>
     <string name="external_touchpad_title">Mode pavé tactile</string>
     <string name="external_touchpad_hint">1 doigt : déplacer · Toucher : clic · 2 doigts : défiler / clic droit · Maintenir : glisser</string>
+
+    <!-- Mouse capture -->
+    <string name="pointer_speed">Vitesse du pointeur : %1$d%%</string>
+    <string name="pointer_speed_title">Vitesse du pointeur</string>
+    <string name="pointer_speed_description" formatted="false">25-300 %. Pour la souris et le pavé tactile capturés, ainsi que la souris sur écran tactile. 100 % correspond à la vitesse initiale.</string>
+    <string name="pointer_speed_reset" formatted="false">Rétablir à 100 %</string>
+    <string name="bar_capture_mouse">Capturer la souris</string>
+    <string name="mouse_capture_on">La souris est capturée par Windows. Ouvrez le menu PocketNT en touchant l’écran ou avec le bouton de menu de la barre des tâches pour modifier ce réglage.</string>
 </resources>

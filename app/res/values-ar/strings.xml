@@ -106,6 +106,7 @@
     <string name="display_scale_auto_value">الحجم: تلقائي (%1$d%% · %2$d DPI)</string>
     <string name="display_scale_custom_value">الحجم: %1$d%% (%2$d DPI)</string>
     <string name="display_smooth_zoom">تنعيم الصورة عند التكبير</string>
+    <string name="display_finger_draws">إصبع واحد يرسم ويسحب، وإصبعان للتمرير</string>
     <string name="display_smooth_zoom_about">العرض بالحجم الأصلي (1:1) واضح دائماً. أوقف هذا الخيار لتبقى حواف النقاط حادة حتى عند التكبير.</string>
     <string name="display_stretch">تمديد الصورة على الشاشة كلها</string>
     <string name="display_stretch_about">للألعاب بدقة صغيرة مثل 640 x 480، التي تترك سوادا على الجانبين. تبدو الأشكال أعرض.</string>
@@ -268,9 +269,7 @@
     <string name="gpu_off">الصور غير صحيحة؟ ارسم بدون معالج الرسوميات</string>
     <string name="gpu_next_start">يسري من التشغيل القادم لويندوز</string>
     <string name="bar_mouse">الفأرة</string>
-    <string name="bar_capture">الفأرة ولوحة اللمس لنظام Windows فقط</string>
     <string name="bar_keys">لوحة المفاتيح الفعلية لنظام Windows فقط</string>
-    <string name="capture_on">إيماءات الأصابع الثلاثة والأربعة على لوحة اللمس وحواف الشاشة أصبحت لنظام Windows. المس الشاشة أو زر القائمة في شريط المهام لاستعادة المؤشر.</string>
     <string name="capture_off">عادت الفأرة مشتركة مع Android.</string>
     <string name="mouse_left">يسار</string>
     <string name="mouse_right">يمين</string>
@@ -356,4 +355,12 @@
     <string name="external_return_short">الهاتف</string>
     <string name="external_touchpad_title">وضع لوحة اللمس</string>
     <string name="external_touchpad_hint">إصبع واحد: تحريك · نقرة: نقر · إصبعان: تمرير / نقر بالزر الأيمن · ضغط مطوّل: سحب</string>
+
+    <!-- Mouse capture -->
+    <string name="pointer_speed">سرعة المؤشر: %1$d%%</string>
+    <string name="pointer_speed_title">سرعة المؤشر</string>
+    <string name="pointer_speed_description" formatted="false">25-300%. ينطبق على الفأرة ولوحة اللمس أثناء الالتقاط وفأرة الشاشة اللمسية. 100% هي السرعة الأصلية.</string>
+    <string name="pointer_speed_reset" formatted="false">إعادة الضبط إلى 100%</string>
+    <string name="bar_capture_mouse">التقاط الفأرة</string>
+    <string name="mouse_capture_on">يلتقط Windows الفأرة. افتح قائمة PocketNT باللمس أو بزر القائمة في شريط المهام لتغيير الإعداد.</string>
 </resources>

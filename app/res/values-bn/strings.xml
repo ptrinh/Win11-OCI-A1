@@ -122,6 +122,7 @@
     <string name="display_scale_auto_value">স্কেল: অটো (%1$d%% · %2$d DPI)</string>
     <string name="display_scale_custom_value">স্কেল: %1$d%% (%2$d DPI)</string>
     <string name="display_smooth_zoom">জুম করলে মসৃণ স্কেলিং</string>
+    <string name="display_finger_draws">এক আঙুলে আঁকা ও টানা, দুই আঙুলে স্ক্রল</string>
     <string name="display_smooth_zoom_about">1:1 ভিউ সব সময় স্পষ্ট থাকে। জুম করলেও পিক্সেলের ধার তীক্ষ্ণ রাখতে চাইলে এটি বন্ধ করুন।</string>
     <string name="display_stretch">পুরো স্ক্রিন জুড়ে ছবি প্রসারিত করুন</string>
     <string name="display_stretch_about">640 x 480-এর মতো কম রেজোলিউশনের গেমের জন্য, যেগুলোতে নইলে দুই পাশে কালো থাকে। আকৃতি চওড়া দেখাবে।</string>
@@ -141,9 +142,7 @@
     <string name="display_apply">প্রয়োগ করুন</string>
     <string name="display_restart_about">Windows রিস্টার্ট হলে নতুন ডিসপ্লে স্কেল কার্যকর হবে।</string>
     <string name="bar_mouse">মাউস</string>
-    <string name="bar_capture">মাউস ও ট্র্যাকপ্যাড শুধু Windows-এর জন্য</string>
     <string name="bar_keys">ফিজিক্যাল কীবোর্ড শুধু Windows-এর জন্য</string>
-    <string name="capture_on">ট্র্যাকপ্যাডে তিন ও চার আঙুলের জেসচার এবং স্ক্রিনের প্রান্তগুলি এখন Windows-এর জন্য। পয়েন্টার ফিরে পেতে স্ক্রিনে বা টাস্কবারের মেনু বোতামে ট্যাপ করুন।</string>
     <string name="capture_off">মাউস এখন আবার Android-এর সঙ্গেও কাজ করবে।</string>
     <string name="bar_own_window">আলাদা উইন্ডোতে খুলুন</string>
     <string name="bar_shortcut">হোম স্ক্রিনে যোগ করুন</string>
@@ -362,4 +361,12 @@
     <string name="external_return_short">ফোন</string>
     <string name="external_touchpad_title">টাচপ্যাড মোড</string>
     <string name="external_touchpad_hint">১ আঙুল: সরানো · ট্যাপ: ক্লিক · ২ আঙুল: স্ক্রল / ডান ক্লিক · ধরে রাখুন: টেনে আনা</string>
+
+    <!-- Mouse capture -->
+    <string name="pointer_speed">পয়েন্টারের গতি: %1$d%%</string>
+    <string name="pointer_speed_title">পয়েন্টারের গতি</string>
+    <string name="pointer_speed_description" formatted="false">25-300%। ক্যাপচার করা মাউস, ট্র্যাকপ্যাড এবং টাচস্ক্রিন মাউসের জন্য প্রযোজ্য। 100% হলো মূল গতি।</string>
+    <string name="pointer_speed_reset" formatted="false">100%-এ ফিরিয়ে আনুন</string>
+    <string name="bar_capture_mouse">মাউস ক্যাপচার করুন</string>
+    <string name="mouse_capture_on">মাউস Windows দ্বারা ক্যাপচার করা হয়েছে। সেটিং বদলাতে স্পর্শ করে বা টাস্কবারের মেনু বোতাম দিয়ে PocketNT মেনু খুলুন।</string>
 </resources>

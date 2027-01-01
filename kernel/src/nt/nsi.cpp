@@ -23,6 +23,7 @@
 
 #include "../boot.hpp"
 #include "../log.hpp"
+#include "../registry.hpp"
 #include "../vm.hpp"
 #include "../win32k/window.hpp"
 #include "afd.hpp"
@@ -601,6 +602,7 @@ NTSTATUS nsi_ioctl(u32 code, u64 in, u32 in_len, u64 out, u32 out_len, u64& info
         }
         case 0x12001B: {  // the whole table
             if (!q.has(0x70)) return st::INVALID_PARAMETER;
+            if (module == MOD_IPV4 && table == 7) reg_add_adapters();  // who sees a new one looks for its keys next
             u64 room = q.word(0x68);
             bool any = false;
             for (int k = 0; k < 4; ++k) {

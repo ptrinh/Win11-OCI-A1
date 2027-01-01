@@ -185,7 +185,7 @@ Environment variables for debugging:
 | `POCKETNT_VK_LACKS=VK_EXT_a,VK_EXT_b` | Vulkan programs get a GPU without these extensions |
 | `POCKETNT_GL_FAILED=DIR` | OpenGL shaders that were not understood are written there |
 | `POCKETNT_GL_COMPUTE=DIR` | every OpenGL compute shader is written there, as HLSL |
-| `POCKETNT_GPU_LACKS=null,d24` | the GPU is one without these: `null` descriptors, instance `divisor`, `demote`, 24 bits of depth (`d24`), texels of alpha alone (`a8`), images of three 32-bit numbers (`rgb32`), of four bits a colour in the order that Direct3D has (`4444`), the block formats 1 to 3 (`bc`; `transcode`: nor ASTC in the place of BC1), 4 and 5 (`rgtc`), 6 and 7 (`bptc`), typed buffers that begin at any 16 bytes (`align`: only at 64), images it can compress (`compression`), vertex buffers that keep their strides (`strides`: older drivers of Mali mix them up), typed buffers of more than 65536 texels in one view (`texels`: PowerVR has no more), geometry shaders (`geometry`: Metal), stream output (`streams`: Metal), draws of as many vertices as were streamed out (`streamed`: Mali), clip distances (`clip`: Mali). `zero`: new images are magenta, which shows who counts on zeros |
+| `POCKETNT_GPU_LACKS=null,d24` | the GPU is one without these: what is `newer` than Vulkan 1.1 draws wrong when the driver is tried, `null` descriptors, instance `divisor`, `demote`, 24 bits of depth (`d24`), texels of alpha alone (`a8`), images of three 32-bit numbers (`rgb32`), of four bits a colour in the order that Direct3D has (`4444`), the block formats 1 to 3 (`bc`; `transcode`: nor ASTC in the place of BC1), 4 and 5 (`rgtc`), 6 and 7 (`bptc`), typed buffers that begin at any 16 bytes (`align`: only at 64), images it can compress (`compression`), vertex buffers that keep their strides (`strides`: older drivers of Mali mix them up), typed buffers of more than 65536 texels in one view (`texels`: PowerVR has no more), geometry shaders (`geometry`: Metal), stream output (`streams`: Metal), draws of as many vertices as were streamed out (`streamed`: Mali), clip distances (`clip`: Mali). `zero`: new images are magenta, which shows who counts on zeros |
 
 `--system` runs a program as the system account, as services run.
 
@@ -216,7 +216,7 @@ those tests. Most are scripts. The programs among them are in `tests/guest/src`:
 | `modes` | Screens of another size: the list, and going there and back through GDI, DirectDraw, Direct3D 9 (32 and 16 bits) and DXGI |
 | `clock` | The performance counter and the precise times, against each other and across threads. `clock.exe x` also measures what asking costs |
 | `timer` | The frequency that the processor says is the one that Windows says, whichever core a program runs on, and locks hold that many threads fight for, as ntdll counts on that frequency there |
-| `sound` | Playing by WASAPI, waveOut, DirectSound and Media Foundation, and what comes out |
+| `sound` | Playing by WASAPI, waveOut, DirectSound and Media Foundation, and what comes out; what a program is told that hands over nothing, or with flags that are not for playing |
 | `wavenames` | A wave device says which audio endpoint it is, as `waveOutMessage` and `waveInMessage` ask |
 | `loopback` | Low-latency WASAPI buffers, loopback capture of what plays, smooth start/stop ramps, and no sound from memory that a program never wrote |
 | `speech` | Windows speaks a text aloud |
@@ -238,6 +238,8 @@ those tests. Most are scripts. The programs among them are in `tests/guest/src`:
 | `limits` | In a container with a limit, Windows has the processors and the memory of the container, every way a program can ask, and no thread runs on a processor with a higher number |
 | `serviceorder` | A program's service that starts by itself starts after Windows' own, and needs the session manager, so that neither waits for the other |
 | `clients` | Services go on when many of their clients end, some of them in the middle of a call, and so do programs that copy handles to one that ends |
+| `canceled` | What becomes of a message that is canceled, of one that was reserved, and of a thread that comes for a message and finds none |
+| `canceledcalls` | Asynchronous remote procedure calls that are canceled all end, and so do those after them; no thread is left waiting |
 | `unanswered` | One side of a remote procedure call ends in the middle of it, and the other one's call fails |
 | `pipenowait` | A pipe with `PIPE_NOWAIT` answers at once: nobody has connected, nothing to read, no more room |
 | `drivers` | The driver store refuses a package that is not signed, for that, also when its service has ended before, and at once when that is disabled; and the database that Windows keeps it in |
@@ -273,6 +275,8 @@ those tests. Most are scripts. The programs among them are in `tests/guest/src`:
 | `awake` | What programs ask of the display, and that it ends with the thread, the handle and the process |
 | `powersettings` | Who watches the source of power, the battery or the display hears the value at once, and when it changes |
 | `bits` | A download job takes a file: the User Manager knows the user, and the service may call the user's programs |
+| `countergone` | A program takes performance counters out of a query, before and after it has collected data, and goes on with the others |
+| `mediacontrols` | A program gets its media controls and says what it plays |
 | `opening` | Files and links lead to a program that is there; the picture of the desktop is kept, and windows hear of a new one |
 | `cases` | Files, and keys and values of the registry, are found by names in another case, with letters beyond a to z, and are not made twice; a file is renamed to its own name in another case; programs get capital and small letters, and compare names, as on Windows |
 | `addresses` | Code runs at every address below 4 GB that a program can have it at, in 32-bit programs too |
@@ -453,3 +457,38 @@ work is in loops or in Windows. Starting a program is what costs most.
   while debugging, not a source to transcribe.
 - Never commit Windows files. The root is built from the user's own install image.
 - No translator of our own: ARM64 code runs as it is, and x64 code with Prism, unmodified, from the user's Windows.
+
+## A physical keyboard without one at hand
+
+On a rooted phone, `tests/android/keyboard.c` makes a temporary USB keyboard through `/dev/uinput`. Build it with the NDK's ARM64
+clang, push it to `/data/local/tmp`, and run it as root with commands on stdin: `key LINUX_CODE VALUE` and `wait MILLISECONDS`.
+Unlike `adb shell input keyevent`, its keys take the way of a real keyboard. It is gone when the program ends.
+
+Up to Android 16, Android keeps some keys to itself, such as the Windows key and Alt+Tab. An accessibility service could take them,
+but PocketNT has none on purpose: Play Protect keeps people in several countries from installing an app from outside the Play Store
+that declares one. From Android 17 on, a window can ask for these keys, and PocketNT does.
+
+## Mouse capture
+
+**Capture mouse** in the PocketNT menu is available before a mouse is connected. Without a choice,
+games that hold the mouse and external displays capture it by themselves. Turning the setting off while
+one of them has it keeps it off; turning it off at another time leads back to automatic. Closing the
+menu captures a connected mouse or trackpad while the Windows view has focus; opening the menu or
+leaving the app releases it. The phone and
+external Windows view use the same setting. Captured mouse movement, buttons and scrolling go to
+Windows through Android's pointer-capture API; touch navigation on the phone remains available.
+
+With a physical mouse, check movement at every screen edge, left/right/middle clicks, scrolling,
+disconnecting/reconnecting the mouse, and leaving the app during a drag. Verify `dumpsys input` shows
+pointer capture enabled only while the Windows view has focus and the setting is on. Repeat with the
+setting off and after restarting the app. A captured trackpad tells where its fingers are,
+which both views turn into movement, taps and scrolling. A temporary mouse from `tests/android/mouse.c` exercises the same real-device
+input path on a rooted phone; it accepts `move DX DY`, `button LINUX_CODE VALUE`, `wheel TICKS`, and
+`wait MILLISECONDS`. Both test helpers destroy their temporary devices on exit.
+
+**Pointer speed** in the same menu adjusts relative movement from 25% to 300%, in 5% steps.
+100% preserves the original movement. The setting is saved when confirmed, with a reset to 100%;
+cancel leaves it unchanged. It applies to captured mice/trackpads, the touch-screen mouse and captured
+mouse movement on an external display. Direct touch positions, uncaptured absolute mouse positions,
+scrolling and buttons keep their existing behavior. Test the same relative mouse displacement at 50%,
+100% and 200%, check saved settings after restarting the app, and check cancel and reset.

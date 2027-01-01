@@ -122,6 +122,7 @@
     <string name="display_scale_auto_value">Měřítko: automaticky (%1$d%% · %2$d DPI)</string>
     <string name="display_scale_custom_value">Měřítko: %1$d%% (%2$d DPI)</string>
     <string name="display_smooth_zoom">Vyhlazovat při přiblížení</string>
+    <string name="display_finger_draws">Jeden prst kreslí a táhne, dva posouvají</string>
     <string name="display_smooth_zoom_about">Zobrazení 1:1 je vždy ostré. Vypněte, pokud chcete mít ostré pixely bez vyhlazení i při přiblížení.</string>
     <string name="display_stretch">Roztáhnout obraz na celou obrazovku</string>
     <string name="display_stretch_about">Pro hry v malém rozlišení, například 640 x 480, které jinak nechávají po stranách černé pruhy. Tvary budou širší.</string>
@@ -141,9 +142,7 @@
     <string name="display_apply">Použít</string>
     <string name="display_restart_about">Nové měřítko se projeví po restartování Windows.</string>
     <string name="bar_mouse">Myš</string>
-    <string name="bar_capture">Myš a touchpad jen pro Windows</string>
     <string name="bar_keys">Fyzická klávesnice jen pro Windows</string>
-    <string name="capture_on">Gesta třemi a čtyřmi prsty na touchpadu a okraje obrazovky teď patří Windows. Ukazatel získáte zpět klepnutím na obrazovku nebo na tlačítko nabídky na hlavním panelu.</string>
     <string name="capture_off">Myš teď opět funguje i v Androidu.</string>
     <string name="bar_own_window">Ve vlastním okně</string>
     <string name="bar_shortcut">Přidat na plochu telefonu</string>
@@ -362,4 +361,12 @@
     <string name="external_return_short">Telefon</string>
     <string name="external_touchpad_title">Režim touchpadu</string>
     <string name="external_touchpad_hint">1 prst: pohyb · Klepnutí: kliknutí · 2 prsty: posouvání / pravé tlačítko · Podržení: tažení</string>
+
+    <!-- Mouse capture -->
+    <string name="pointer_speed">Rychlost ukazatele: %1$d%%</string>
+    <string name="pointer_speed_title">Rychlost ukazatele</string>
+    <string name="pointer_speed_description" formatted="false">25-300 %. Platí pro zachycenou myš, touchpad a myš na dotykové obrazovce. 100 % odpovídá původní rychlosti.</string>
+    <string name="pointer_speed_reset" formatted="false">Obnovit na 100 %</string>
+    <string name="bar_capture_mouse">Zachytávat myš</string>
+    <string name="mouse_capture_on">Myš je zachycena ve Windows. Nastavení změníte otevřením nabídky PocketNT dotykem nebo tlačítkem nabídky na hlavním panelu.</string>
 </resources>

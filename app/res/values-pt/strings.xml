@@ -104,6 +104,7 @@
     <string name="display_scale_auto_value">Escala: automática (%1$d%% · %2$d DPI)</string>
     <string name="display_scale_custom_value">Escala: %1$d%% (%2$d DPI)</string>
     <string name="display_smooth_zoom">Suavizar a imagem com zoom</string>
+    <string name="display_finger_draws">Um dedo desenha e arrasta, dois rolam</string>
     <string name="display_smooth_zoom_about">Em tamanho real (1:1), a imagem é sempre nítida. Desative para ver os pixels nítidos, sem suavização, mesmo com zoom.</string>
     <string name="display_stretch">Esticar a imagem na tela inteira</string>
     <string name="display_stretch_about">Para jogos em baixa resolução, como 640 x 480, que senão deixam preto nos lados. As formas ficam mais largas.</string>
@@ -123,9 +124,7 @@
     <string name="display_apply">Aplicar</string>
     <string name="display_restart_about">A nova escala da tela será aplicada quando o Windows for reiniciado.</string>
     <string name="bar_mouse">Mouse</string>
-    <string name="bar_capture">Mouse e touchpad só para o Windows</string>
     <string name="bar_keys">Teclado físico só para o Windows</string>
-    <string name="capture_on">Os gestos com três e quatro dedos no touchpad e as bordas da tela agora são do Windows. Para recuperar o ponteiro, toque na tela ou no botão de menu da barra de tarefas.</string>
     <string name="capture_off">O mouse voltou a ser compartilhado com o Android.</string>
     <string name="bar_own_window">Em janela própria</string>
     <string name="bar_shortcut">Adicionar à tela inicial</string>
@@ -330,4 +329,12 @@
     <string name="external_return_short">Telefone</string>
     <string name="external_touchpad_title">Modo touchpad</string>
     <string name="external_touchpad_hint">1 dedo: mover · Toque: clique · 2 dedos: rolar / clique direito · Segurar: arrastar</string>
+
+    <!-- Mouse capture -->
+    <string name="pointer_speed">Velocidade do ponteiro: %1$d%%</string>
+    <string name="pointer_speed_title">Velocidade do ponteiro</string>
+    <string name="pointer_speed_description" formatted="false">25-300%. Aplica-se ao mouse e ao touchpad capturados e ao mouse da tela sensível ao toque. 100% é a velocidade original.</string>
+    <string name="pointer_speed_reset" formatted="false">Redefinir para 100%</string>
+    <string name="bar_capture_mouse">Capturar mouse</string>
+    <string name="mouse_capture_on">O mouse está sendo capturado pelo Windows. Abra o menu do PocketNT com um toque ou pelo botão de menu da barra de tarefas para alterar a configuração.</string>
 </resources>

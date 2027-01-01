@@ -17,6 +17,7 @@
 #include "../log.hpp"
 #include "../registry.hpp"
 #include "../syscall.hpp"
+#include "../thread.hpp"
 
 namespace pn {
 
@@ -258,6 +259,7 @@ static NTSTATUS enum_names(u64 in, u32 in_len, u64 out, u32 out_len, u64& info, 
 NTSTATUS ksec_ioctl(u32 code, u64 in, u32 in_len, u64 out, u32 out_len, u64& info) {
     info = 0;
     if (code == kIoctlRandom || code == kIoctlRandomRekey) {
+        about_to_write(out, out_len);
         for (u32 done = 0; done < out_len;) {
             ssize_t n = getrandom(gp<void>(out + done), out_len - done, 0);
             if (n <= 0) return st::UNSUCCESSFUL;

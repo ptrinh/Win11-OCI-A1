@@ -122,6 +122,7 @@
     <string name="display_scale_auto_value">Масштаб: авто (%1$d%% · %2$d DPI)</string>
     <string name="display_scale_custom_value">Масштаб: %1$d%% (%2$d DPI)</string>
     <string name="display_smooth_zoom">Сглаживание при увеличении</string>
+    <string name="display_finger_draws">Один палец рисует и перетаскивает, два прокручивают</string>
     <string name="display_smooth_zoom_about">В масштабе 1:1 изображение всегда чёткое. Выключите, чтобы и при увеличении пиксели оставались резкими, без сглаживания.</string>
     <string name="display_stretch">Растянуть изображение на весь экран</string>
     <string name="display_stretch_about">Для игр с малым разрешением, например 640 x 480: иначе по бокам остаются чёрные полосы. Фигуры станут шире.</string>
@@ -141,9 +142,7 @@
     <string name="display_apply">Применить</string>
     <string name="display_restart_about">Новый масштаб начнёт действовать после перезапуска Windows.</string>
     <string name="bar_mouse">Мышь</string>
-    <string name="bar_capture">Мышь и тачпад только для Windows</string>
     <string name="bar_keys">Физическая клавиатура только для Windows</string>
-    <string name="capture_on">Жесты тремя и четырьмя пальцами на тачпаде и края экрана теперь работают для Windows. Чтобы вернуть указатель, коснитесь экрана или кнопки меню на панели задач.</string>
     <string name="capture_off">Мышь снова работает и в Android.</string>
     <string name="bar_own_window">В отдельном окне</string>
     <string name="bar_shortcut">Добавить на главный экран</string>
@@ -362,4 +361,12 @@
     <string name="external_return_short">Телефон</string>
     <string name="external_touchpad_title">Режим тачпада</string>
     <string name="external_touchpad_hint">1 палец: движение · Касание: щелчок · 2 пальца: прокрутка / правый щелчок · Удержание: перетаскивание</string>
+
+    <!-- Mouse capture -->
+    <string name="pointer_speed">Скорость указателя: %1$d%%</string>
+    <string name="pointer_speed_title">Скорость указателя</string>
+    <string name="pointer_speed_description" formatted="false">25-300%. Применяется к захваченным мыши и тачпаду, а также к мыши на сенсорном экране. 100% — исходная скорость.</string>
+    <string name="pointer_speed_reset" formatted="false">Сбросить до 100%</string>
+    <string name="bar_capture_mouse">Захват мыши</string>
+    <string name="mouse_capture_on">Мышь захвачена Windows. Чтобы изменить настройку, откройте меню PocketNT касанием или кнопкой меню на панели задач.</string>
 </resources>

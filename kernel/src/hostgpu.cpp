@@ -5,6 +5,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <cstdio>
@@ -13,6 +14,7 @@
 
 #include "../../driver/common/protocol.hpp"
 #include "hostinfo.hpp"
+#include "linux.hpp"
 #include "log.hpp"
 #include "spawn.hpp"
 #include "win32k/gpu.hpp"
@@ -27,6 +29,16 @@ struct Known {
     std::atomic<u32> state;  // 0: nothing yet, 1: being written, 2: there
     ::gpu::DeviceInfo info;
 };
+
+// Said once in a session, where there is a log: a terminal shows only what the program itself writes.
+void tell(const std::string& s) {
+    if (g_verbose < 1 && log_fd() == 2) return;
+    for (size_t at = 0; at < s.size();) {
+        const size_t end = std::min(s.find('\n', at), s.size());
+        logf("[gpu] %s", s.substr(at, end - at).c_str());
+        at = end + 1;
+    }
+}
 
 // The first process of a session that wants to know asks the driver, in a process of its own; the others read it here.
 bool ask(::gpu::DeviceInfo& info) {
@@ -59,9 +71,14 @@ bool ask(::gpu::DeviceInfo& info) {
     ::close(sv[0]);
     if (got != static_cast<ssize_t>(sizeof info) || info.magic != ::gpu::DeviceInfo::kMagic ||
         info.version != ::gpu::DeviceInfo::kVersion || !info.valid) {
-        if (ready <= 0) PN_INFO("[gpu] pntgpu --info did not answer");
+        // On a phone the app has tried the driver, and has said so.
+        std::string why(info.why, got == static_cast<ssize_t>(sizeof info) ? strnlen(info.why, sizeof info.why) : 0);
+        if (ready <= 0) why = "the driver was tried for 20 seconds and gave no answer";
+        else if (got <= 0) why = "pntgpu did not start, or ended: it needs the system's libvulkan.so.1";
+        if (on_linux()) tell("not used, the processor draws: " + (why.empty() ? std::string("nothing is known about it") : why));
         return false;
     }
+    if (on_linux()) tell(std::string("Windows draws with ") + info.deviceName + (info.older ? ", in the older way" : ""));
     return true;
 }
 
@@ -97,6 +114,7 @@ HostGpuInfo probe() {
     std::memcpy(out.device_uuid, info.deviceUuid, 16);
     std::memcpy(out.driver_uuid, info.driverUuid, 16);
     out.has_memory_budget = info.hasMemoryBudget != 0;
+    out.older = info.older != 0;
     const u32 n = info.heapCount < ::gpu::DeviceInfo::kMaxHeaps ? info.heapCount : ::gpu::DeviceInfo::kMaxHeaps;
     for (u32 i = 0; i < n; ++i) {
         const auto& h = info.heaps[i];

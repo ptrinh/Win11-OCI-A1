@@ -53,6 +53,7 @@ std::u16string interface_description(const Interface& i);  // the adapter's name
 // The virtual name server (dns.cpp): programs see kNameServer:53; its socket is on a port of the
 // loopback interface, which the socket layer puts in place of it.
 constexpr u32 kNameServer = 0xC0000235;  // 192.0.2.53, an address nobody has (RFC 5737)
+constexpr char16_t kNameServerText[] = u"192.0.2.53";
 u16 name_server_port();                  // starts it; host order
 
 }  // namespace pn

@@ -1,6 +1,7 @@
 #include "fs.hpp"
 #include "image.hpp"
 #include "log.hpp"
+#include "spawn.hpp"
 
 #include <dirent.h>
 #include <sys/stat.h>
@@ -341,6 +342,22 @@ NTSTATUS resolve_nt_path(const std::u16string& nt_in, ResolvedPath& out, struct 
     if (own_winmm) comps[2] = u"winmmbase.dll";
     const bool sxs = system && !own_sxs && ieq(comps[2], u"sxs.dll");
     const bool audio = system && !own_winmm && (ieq(comps[2], u"MMDevAPI.dll") || ieq(comps[2], u"winmmbase.dll"));
+
+    // Resolve the replacement before the original leaf. The Android decoder
+    // does not require the Windows decoder DLL to exist in the system image.
+    if (system && ieq(comps[0], u"Windows") && ieq(comps[2], u"msmpeg2vdec.dll") && video_available()) {
+        const bool ec = ieq(comps[1], u"System32") && ec_view();
+        const auto name = ec ? u"pntvideo64.dll" : u"pntvideo.dll";
+        ResolvedPath replacement;
+        struct stat replacement_info;
+        const std::u16string path = u"\\SystemRoot\\" + comps[1] + u"\\" + name;
+        if (nt_success(resolve_nt_path(path, replacement, &replacement_info)) && replacement.exists &&
+            S_ISREG(replacement_info.st_mode)) {
+            out = std::move(replacement);
+            if (info) *info = replacement_info;
+            return st::SUCCESS;
+        }
+    }
 
     // Let the host walk the whole path once when the spelling matches. On a miss
     // we still need to resolve case and distinguish a missing leaf from a missing parent.

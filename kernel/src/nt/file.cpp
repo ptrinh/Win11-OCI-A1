@@ -17,6 +17,7 @@
 #include <mutex>
 
 #include "../debug.hpp"
+#include "debug.hpp"
 #include "../boot.hpp"
 #include "../console.hpp"
 #include "../file.hpp"
@@ -321,7 +322,7 @@ static NTSTATUS open_file(Call& c, u64 handle_out, u32 access, u64 attrs, u64 io
         info = FILE_CREATED;
         if (attributes & kKeptAttributes & ~FILE_ATTRIBUTE_ARCHIVE)
             set_attributes(rp.host, attributes | (options & FILE_DIRECTORY_FILE ? 0 : FILE_ATTRIBUTE_ARCHIVE));
-        if (u64 sd = gp<ObjectAttributes>(attrs)->SecurityDescriptor) set_file_security(rp.host, sd, 7);  // owner, group, DACL
+        if (u64 sd = gp<ObjectAttributes>(attrs)->SecurityDescriptor) set_file_security(rp.host, sd, 0x17);  // owner, group, DACL, label
         stat(rp.host.c_str(), &sb);
         journal(rp.host, kCreated);
     }
@@ -498,6 +499,7 @@ static NTSTATUS scattered(Call& c, bool write) {
     for (u64 p = c.arg(5); left; p += 8) {
         u32 n = std::min<u32>(left, 4096);
         parts.push_back({gp<void>(*gp<u64>(p)), n});
+        if (!write) about_to_write(*gp<u64>(p), n);
         left -= n;
     }
     int64_t at = *gp<int64_t>(c.arg(7));
@@ -1318,6 +1320,7 @@ NTSYS(NtDeviceIoControlFile) {
     if (f->dev == Device::Random) {  // whatever is asked (IOCTL_KSEC_RNG and friends): random bytes
         u64 out = c.arg(8);
         u32 len = c.arg32(9);
+        about_to_write(out, len);
         for (u32 done = 0; done < len;) {
             ssize_t n = getrandom(gp<void>(out + done), len - done, 0);
             if (n <= 0) return st::UNSUCCESSFUL;
@@ -1740,6 +1743,12 @@ NTSYS(NtSetEaFile) { return 0xC00000BB; }
 
 // ---- sections -----------------------------------------------------------------------------
 
+// Without the replacement, keep the same decoder availability as the stock build.
+static bool decoder_image_allowed(std::u16string_view path, const std::string& host) {
+    if (host.ends_with("/pntvideo.dll") || host.ends_with("/pntvideo64.dll")) return true;
+    return !path.ends_with(u"\\SYSTEM32\\MSMPEG2VDEC.DLL");
+}
+
 static NTSTATUS create_section(Call& c, u64 handle_out, u32 access, u64 attrs, u64 size_ptr, u32 prot,
                                u32 alloc_attrs, u64 file_handle) {
     std::shared_ptr<Section> sec;
@@ -1757,7 +1766,7 @@ static NTSTATUS create_section(Call& c, u64 handle_out, u32 access, u64 attrs, u
         sec->prot = prot;
         // Windows' H.264 decoder is code that Windows' licensing unlocks, which there is not here. It is as in the editions of
         // Windows without media: not there. Programs then take a decoder of their own, or say what they miss.
-        if (upcase(f->nt_path).ends_with(u"\\SYSTEM32\\MSMPEG2VDEC.DLL")) return st::DLL_NOT_FOUND;
+        if (!decoder_image_allowed(upcase(f->nt_path), f->host_path)) return st::DLL_NOT_FOUND;
         s = read_image_info(sec->fd, sec->img);
         if (!nt_success(s)) return st::INVALID_IMAGE_FORMAT;
         // For its resources alone it may be for any processor: SEC_IMAGE_NO_EXECUTE, or one that has no code, as many DLLs with a
@@ -1807,6 +1816,7 @@ static NTSTATUS create_section(Call& c, u64 handle_out, u32 access, u64 attrs, u
     NTSTATUS s = new_object_path(attrs, path);
     if (!nt_success(s)) return s;
     NTSTATUS result = st::SUCCESS;
+    sec->label = given_label(attrs);
     std::shared_ptr<Object> obj = sec;
     if (!path.empty()) PN_TRACE("    section %s", narrow(path).c_str());
     if (!path.empty()) {
@@ -1929,7 +1939,8 @@ static std::shared_ptr<Section> known_dll_section(const std::u16string& up) {
     }
     PN_INFO("[section] %s is Windows' own, not the one beside the program", narrow(name).c_str());
     NTSTATUS s;
-    return open_image_section(u"\\??\\" + directory + name, s);
+    auto sec = open_image_section(u"\\??\\" + directory + name, s);
+    return sec && decoder_image_allowed(upcase(sec->nt_path), sec->host_path) ? sec : nullptr;
 }
 
 NTSYS(NtOpenSection) {
@@ -1972,6 +1983,7 @@ NTSTATUS map_section(const std::shared_ptr<Section>& sec, u64& base, u64 zero_bi
         if (g_ec && !g_translator && sec->nt_path.find(u"\\xtajit64") != std::u16string::npos)
             g_translator_end = base + sec->img.size_of_image, g_translator = base;
         debug_image_mapped(narrow(sec->nt_path), base);
+        debug_notify_module_load(sec->nt_path, base, sec->img.size_of_image, base + sec->img.entry_rva);
         {
             std::u16string up = upcase(sec->nt_path);
             const auto is = [&](std::u16string_view n) { return up.size() >= n.size() && up.compare(up.size() - n.size(), n.size(), n) == 0; };
@@ -2045,7 +2057,9 @@ static NTSTATUS unmap_view(u64 ph, u64 at, bool keep) {
         q.a[0] = at, q.a[1] = keep;
         return ke::call(other->host_pid, q, a) ? a.status : st::PROCESS_IS_TERMINATING;
     }
-    return AddressSpace::get().unmap_view(at, keep);
+    NTSTATUS s = AddressSpace::get().unmap_view(at, keep);
+    if (nt_success(s)) debug_notify_module_unload(at);
+    return s;
 }
 
 NTSYS(NtMapViewOfSection) {

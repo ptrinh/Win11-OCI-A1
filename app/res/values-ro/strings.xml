@@ -104,6 +104,7 @@
     <string name="display_scale_auto_value">Scară: automată (%1$d%% · %2$d DPI)</string>
     <string name="display_scale_custom_value">Scară: %1$d%% (%2$d DPI)</string>
     <string name="display_smooth_zoom">Netezește imaginea la zoom</string>
+    <string name="display_finger_draws">Un deget desenează și trage, două derulează</string>
     <string name="display_smooth_zoom_about">La dimensiunea reală (1:1), imaginea este mereu clară. Dezactivează pentru pixeli clari, fără netezire, chiar și când mărești.</string>
     <string name="display_stretch">Întinde imaginea pe tot ecranul</string>
     <string name="display_stretch_about">Pentru jocuri cu rezoluție mică, precum 640 x 480, care altfel lasă negru pe margini. Formele devin mai late.</string>
@@ -123,9 +124,7 @@
     <string name="display_apply">Aplică</string>
     <string name="display_restart_about">Noua scară a ecranului se va aplica după repornirea Windows.</string>
     <string name="bar_mouse">Mouse</string>
-    <string name="bar_capture">Mouse și touchpad doar pentru Windows</string>
     <string name="bar_keys">Tastatură fizică doar pentru Windows</string>
-    <string name="capture_on">Gesturile cu trei și patru degete pe touchpad și marginile ecranului sunt acum pentru Windows. Ca să recuperezi cursorul, atinge ecranul sau butonul de meniu din bara de activități.</string>
     <string name="capture_off">Mouse-ul este din nou folosit și de Android.</string>
     <string name="bar_own_window">În fereastră proprie</string>
     <string name="bar_shortcut">Adaugă pe ecranul de pornire</string>
@@ -330,4 +329,12 @@
     <string name="external_return_short">Telefon</string>
     <string name="external_touchpad_title">Mod touchpad</string>
     <string name="external_touchpad_hint">1 deget: mișcare · Atingere: clic · 2 degete: derulare / clic dreapta · Apăsare lungă: tragere</string>
+
+    <!-- Mouse capture -->
+    <string name="pointer_speed">Viteza indicatorului: %1$d%%</string>
+    <string name="pointer_speed_title">Viteza indicatorului</string>
+    <string name="pointer_speed_description" formatted="false">25-300%. Se aplică mouse-ului și touchpadului capturate, precum și mouse-ului de pe ecranul tactil. 100% este viteza inițială.</string>
+    <string name="pointer_speed_reset" formatted="false">Restabilește la 100%</string>
+    <string name="bar_capture_mouse">Capturează mouse-ul</string>
+    <string name="mouse_capture_on">Mouse-ul este capturat de Windows. Deschide meniul PocketNT prin atingere sau cu butonul de meniu din bara de activități pentru a schimba setarea.</string>
 </resources>

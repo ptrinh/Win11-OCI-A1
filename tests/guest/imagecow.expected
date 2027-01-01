@@ -1,0 +1,2 @@
+image data: copy-on-write, protection changes, file and remote writes ok
+[exit 0]

@@ -1,0 +1,5 @@
+idle: readonly 400040, status 400040
+idle: posted wait 258, sent wait 0
+posted: readonly 1080108, status 1080108
+ordinary message retrieved: 1, posted status 0
+[exit 0]

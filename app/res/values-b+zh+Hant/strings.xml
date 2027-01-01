@@ -104,6 +104,7 @@
     <string name="display_scale_auto_value">縮放比例：自動（%1$d%% · %2$d DPI）</string>
     <string name="display_scale_custom_value">縮放比例：%1$d%%（%2$d DPI）</string>
     <string name="display_smooth_zoom">放大時平滑顯示</string>
+    <string name="display_finger_draws">單指繪畫和拖曳，雙指捲動</string>
     <string name="display_smooth_zoom_about">1:1 檢視一律清晰。關閉後，放大時也會顯示銳利的像素，不會模糊。</string>
     <string name="display_stretch">將畫面拉伸到整個螢幕</string>
     <string name="display_stretch_about">適合 640 x 480 等低解析度的遊戲，否則兩側會留黑邊。圖像會變寬。</string>
@@ -123,9 +124,7 @@
     <string name="display_apply">套用</string>
     <string name="display_restart_about">新的縮放比例會在 Windows 重新啟動後生效。</string>
     <string name="bar_mouse">滑鼠</string>
-    <string name="bar_capture">滑鼠和觸控板僅供 Windows 使用</string>
     <string name="bar_keys">實體鍵盤僅供 Windows 使用</string>
-    <string name="capture_on">觸控板的三指和四指手勢以及螢幕邊緣，現在都僅供 Windows 使用。輕觸螢幕或工作列的選單按鈕，即可取回指標。</string>
     <string name="capture_off">滑鼠已恢復與 Android 共用。</string>
     <string name="bar_own_window">獨立視窗</string>
     <string name="bar_shortcut">加到主畫面</string>
@@ -340,4 +339,12 @@
     <string name="external_resize">拖曳調整鍵盤寬度</string>
     <string name="external_pad_gestures">輕點按一下\n長按後滑動拖曳\n雙指滑動捲動\n雙指輕點按右鍵</string>
     <string name="external_controls">手機控制</string>
+
+    <!-- Mouse capture -->
+    <string name="pointer_speed">指標速度：%1$d%%</string>
+    <string name="pointer_speed_title">指標速度</string>
+    <string name="pointer_speed_description" formatted="false">可調範圍 25-300%，適用於擷取的滑鼠、觸控板和觸控螢幕滑鼠。100% 為原本的速度。</string>
+    <string name="pointer_speed_reset" formatted="false">重設為 100%</string>
+    <string name="bar_capture_mouse">擷取滑鼠</string>
+    <string name="mouse_capture_on">Windows 已擷取滑鼠。請透過觸控或工作列的選單按鈕開啟 PocketNT 選單來變更設定。</string>
 </resources>

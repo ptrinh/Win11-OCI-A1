@@ -246,6 +246,9 @@ struct App {
     bool test = std::getenv("POCKETNT_APP_TEST") != nullptr;
     std::vector<Lines> later;  // programs to start once the shell is there
     bool asking = false;  // whether to turn Windows off at once
+    bool listing = false;  // the menu of the taskbar's button for it is open
+    int button = 0;        // where that button is, in thousandths of the screen's width, or 0
+    SDL_FPoint pointed{};  // at what in the menu
     bool there = false, ended = false, again = false, seen = true, dirty = true, leaving = false;
     Uint64 asked = 0;  // when Windows was asked to shut down
     std::string wait = "Starting Windows…";
@@ -363,7 +366,7 @@ struct App {
             return;
         }
         if (asked && SDL_GetTicks() - asked < 15000) {
-            asking = dirty = true;
+            asking = dirty = true, listing = false;
             let_go(), SDL_SetCursor(SDL_GetDefaultCursor()), SDL_ShowCursor();
             return;
         }
@@ -376,6 +379,54 @@ struct App {
     SDL_FRect answer(int which, float k, float w, float h) const {  // where the button is: 0 Cancel, 1 Turn Off
         return {(w + kAskWide * k) / 2 - static_cast<float>(2 - which) * 130 * k - 6 * k, (h + kAskHigh * k) / 2 - 50 * k, 120 * k, 34 * k};
     }
+
+    // What the button with the three lines in Windows' taskbar opens, over the picture, too: what is of this program and not of Windows.
+    static constexpr float kMenuWide = 300, kMenuRow = 40, kMenuEdge = 6;
+    static constexpr int kMenuRows = 5;
+    const char* menu_text(int row) const {
+        const bool full = SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN;
+        const char* const all[kMenuRows] = {full ? "Leave full screen (Ctrl+Alt+Enter)" : "Full screen (Ctrl+Alt+Enter)", "Help", "Report a problem", "Show the log", "Shut down Windows"};
+        return all[row];
+    }
+    SDL_FRect menu_row(int row, float k, float w, float h) const {
+        const float high = kMenuRows * kMenuRow * k, middle = button ? static_cast<float>(button) * w / 1000 : w / 2;
+        const float x0 = std::clamp(middle - kMenuWide * k / 2, kMenuEdge * k, std::max(kMenuEdge * k, w - (kMenuWide + kMenuEdge) * k));
+        return {x0, std::max(kMenuEdge * k, h - high - 60 * k) + static_cast<float>(row) * kMenuRow * k, kMenuWide * k, kMenuRow * k};  // above the taskbar
+    }
+    void open_menu() {
+        if (asking) return;
+        listing = dirty = true, pointed = {};
+        let_go(), SDL_SetCursor(SDL_GetDefaultCursor()), SDL_ShowCursor();
+    }
+    void choose(int row) {
+        listing = false, dirty = true;
+        if (test) std::printf("menu %d\n", row), std::fflush(stdout);
+        if (row == 0) full_screen();
+        else if (row == 4) close_window();
+        else if (test) return;
+        else if (row == 3) reveal_path(log);
+        else if (row > 0) SDL_OpenURL(row == 1 ? "https://github.com/everettjf/PocketNT/blob/main/docs/linux.md" : "https://github.com/everettjf/PocketNT/issues/new/choose");
+    }
+    bool chosen(const SDL_Event& e) {
+        if (!listing) return false;
+        if (e.type == SDL_EVENT_KEY_DOWN && e.key.key == SDLK_ESCAPE) listing = false, dirty = true;
+        if (e.type == SDL_EVENT_MOUSE_MOTION || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+            int pw = 0, ph = 0, ww = 1;
+            SDL_GetWindowSizeInPixels(window, &pw, &ph), SDL_GetWindowSize(window, &ww, nullptr);
+            const float f = static_cast<float>(pw) / static_cast<float>(ww);
+            const bool moves = e.type == SDL_EVENT_MOUSE_MOTION;
+            pointed = {(moves ? e.motion.x : e.button.x) * f, (moves ? e.motion.y : e.button.y) * f};
+            int row = -1;
+            for (int i = 0; i < kMenuRows; ++i) {
+                const SDL_FRect r = menu_row(i, scale(), static_cast<float>(pw), static_cast<float>(ph));
+                if (SDL_PointInRectFloat(&pointed, &r)) row = i;
+            }
+            dirty = true;
+            if (!moves) choose(row);
+        }
+        return (e.type >= SDL_EVENT_KEY_DOWN && e.type < SDL_EVENT_JOYSTICK_AXIS_MOTION) && e.type != SDL_EVENT_KEY_UP && e.type != SDL_EVENT_MOUSE_BUTTON_UP;
+    }
+
     bool answered(const SDL_Event& e) {
         if (!asking) return false;
         if (e.type == SDL_EVENT_KEY_DOWN && (e.key.key == SDLK_ESCAPE || e.key.key == SDLK_RETURN)) asking = false, dirty = true;
@@ -476,6 +527,8 @@ struct App {
         else if (s.starts_with("s open http://") || s.starts_with("s open https://") || s.starts_with("s open mailto:")) SDL_OpenURL(l + 7);
         else if (s.starts_with("s open /")) runs(l + 7) ? reveal_path(l + 7) : void(SDL_OpenURL(file_uri(l + 7).c_str()));
         else if (s.starts_with("s reveal /")) reveal_path(l + 9);
+        else if (s.starts_with("s menu")) open_menu();
+        else if (std::sscanf(l, "s taskbar %d", &a) == 1) button = std::clamp(a, 0, 1000);
         else if (s.starts_with("x ")) ended = true, again = s != "x 0";
     }
 
@@ -716,7 +769,7 @@ struct App {
     // ---- events ----
 
     void take(const SDL_Event& e) {
-        if (answered(e)) return;
+        if (answered(e) || chosen(e)) return;
         switch (e.type) {
             case SDL_EVENT_QUIT: case SDL_EVENT_WINDOW_CLOSE_REQUESTED: if (e.type == SDL_EVENT_QUIT && SDL_HasEvent(SDL_EVENT_WINDOW_CLOSE_REQUESTED)) break; close_window(); break;
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
@@ -799,6 +852,17 @@ struct App {
             const SDL_FRect under{r.x, r.y + r.h - 2 * k, r.w, k};
             SDL_SetRenderDrawColor(to, 20, 20, 20, 255), SDL_RenderFillRect(to, &under);
         }
+        if (listing) {
+            const float w = static_cast<float>(pw), h = static_cast<float>(ph);
+            const auto fill = [&](const SDL_FRect& r, Uint8 red, Uint8 green, Uint8 blue) { SDL_SetRenderDrawColor(to, red, green, blue, 255), SDL_RenderFillRect(to, &r); };
+            const SDL_FRect first = menu_row(0, k, w, h);
+            fill({first.x - 1, first.y - 1, first.w + 2, first.h * kMenuRows + 2}, 190, 198, 210), fill({first.x, first.y, first.w, first.h * kMenuRows}, 250, 251, 253);
+            for (int i = 0; i < kMenuRows; ++i) {
+                const SDL_FRect r = menu_row(i, k, w, h);
+                if (SDL_PointInRectFloat(&pointed, &r)) fill(r, 226, 232, 240);
+                text::draw(to, r.x + 16 * k, r.y + 11 * k, 15 * k, {32, 40, 52, 255}, menu_text(i));
+            }
+        }
         if (asking) {
             const float w = static_cast<float>(pw), h = static_cast<float>(ph), x0 = (w - kAskWide * k) / 2, y0 = (h - kAskHigh * k) / 2;
             const auto fill = [&](const SDL_FRect& r, Uint8 red, Uint8 green, Uint8 blue, Uint8 a = 255) { SDL_SetRenderDrawColor(to, red, green, blue, a), SDL_RenderFillRect(to, &r); };
@@ -865,6 +929,14 @@ struct App {
             if (with) press(with, false);
         } else if (verb == "click") {
             x = a, y = b, mouse(), buttons = 1, mouse(), buttons = 0, mouse();
+        } else if (verb == "choose") {  // a row of the menu
+            int pw = 0, ph = 0, ww = 1;
+            SDL_GetWindowSizeInPixels(window, &pw, &ph), SDL_GetWindowSize(window, &ww, nullptr);
+            const SDL_FRect r = menu_row(a, scale(), static_cast<float>(pw), static_cast<float>(ph));
+            SDL_Event e{};
+            e.type = SDL_EVENT_MOUSE_BUTTON_DOWN, e.button.button = SDL_BUTTON_LEFT, e.button.down = true;
+            e.button.x = (r.x + r.w / 2) * static_cast<float>(ww) / static_cast<float>(pw), e.button.y = (r.y + r.h / 2) * static_cast<float>(ww) / static_cast<float>(pw);
+            take(e);
         } else std::printf("? %s\n", line.c_str());
         std::fflush(stdout);
     }

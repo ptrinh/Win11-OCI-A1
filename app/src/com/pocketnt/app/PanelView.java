@@ -90,6 +90,7 @@ final class PanelView extends View {
     }
 
     private boolean zoomable = true;  // with two fingers
+    private boolean fingerDraws;
     private boolean threeFingerMenu;  // disabled by default; opt-in via display settings
 
     void setZoomable(boolean on) {
@@ -98,6 +99,11 @@ final class PanelView extends View {
         zoom = 1;
         panX = panY = 0;
         invalidate();
+    }
+
+    /** One finger draws, drags and selects at once; two scroll. Otherwise one scrolls, except on what can be taken hold of. */
+    void setFingerDraws(boolean on) {
+        fingerDraws = on;
     }
 
     void setThreeFingerMenu(boolean on) {
@@ -531,6 +537,11 @@ final class PanelView extends View {
     private void decide() {
         removeCallbacks(decide);
         if (doing != Doing.WAITING || link == null) return;
+        if (fingerDraws) {
+            removeCallbacks(longPress);
+            startDrag();
+            return;
+        }
         boolean known = kindX == (int) toDesktopX(downX) && kindY == (int) toDesktopY(downY);
         if (!known && SystemClock.uptimeMillis() - downTime < 200) {
             postDelayed(decide, 30);
@@ -962,17 +973,40 @@ final class PanelView extends View {
             syncExternalCursor();
         }
         link.cause = Link.nameOf(e);
-        link.pointer((int) dx, (int) dy, buttons);
+        mouseX = (int) dx;
+        mouseY = (int) dy;
+        link.pointer(mouseX, mouseY, buttons);
         return true;
     }
+
+    private int mouseX, mouseY;  // where a mouse was last
 
     private static int buttonsOf(MotionEvent e) {
         if (e.getActionMasked() == MotionEvent.ACTION_CANCEL) return 0;
         int pressed = e.getButtonState(), buttons = 0;
         if ((pressed & MotionEvent.BUTTON_PRIMARY) != 0) buttons |= 1;
-        if ((pressed & MotionEvent.BUTTON_SECONDARY) != 0) buttons |= 2;
+        if ((pressed & MotionEvent.BUTTON_SECONDARY) != 0) {
+            buttons |= 2;
+            rightSeen = true;
+        }
         if ((pressed & MotionEvent.BUTTON_TERTIARY) != 0) buttons |= 4;
+        if (rightIsBack) buttons |= 2;
         return buttons;
+    }
+
+    private static boolean rightSeen;    // a mouse's right button came as what it is
+    private static boolean rightIsBack;  // and here as Back, and is down now
+
+    /**
+     * Some phones make Back of a mouse's right button, and the app would be left. It is the right button for Windows, unless this
+     * phone has sent one before: then Back is a button at the side of the mouse, which does nothing.
+     */
+    boolean backOfMouse(KeyEvent e) {
+        if (e.getKeyCode() != KeyEvent.KEYCODE_BACK || !e.isFromSource(InputDevice.SOURCE_MOUSE) || fromKeyboard(e)) return false;
+        if (link == null || rightSeen || e.getRepeatCount() > 0) return true;
+        rightIsBack = e.getAction() == KeyEvent.ACTION_DOWN;
+        link.pointer(mouseX, mouseY, rightIsBack ? 2 : 0);
+        return true;
     }
 
     // ---- A mouse or trackpad that is captured ----
@@ -990,6 +1024,7 @@ final class PanelView extends View {
     public void onPointerCaptureChange(boolean captured) {
         super.onPointerCaptureChange(captured);
         padMost = 0;
+        movedX = movedY = 0;
         if (captured) {
             ensureCursor();
         } else if (virtualButtons != 0) {
@@ -1027,6 +1062,9 @@ final class PanelView extends View {
         if (dst.width() == 0 || dst.height() == 0) return;
         dx *= (float) shown.getWidth() / dst.width();
         dy *= (float) shown.getHeight() / dst.height();
+        float gain = MouseCapture.speed(getContext());
+        dx *= gain;
+        dy *= gain;
         cursorX += dx;
         cursorY += dy;
         clampCursor();
@@ -1115,6 +1153,7 @@ final class PanelView extends View {
     }
 
     private int pointer = PointerIcon.TYPE_ARROW;
+    private PointerIcon ownIcon;  // a program's own pointer
 
     /** The desktop has no pointer of its own: Android's takes the shape Windows wants. */
     void setPointerShape(int shape) {
@@ -1136,12 +1175,24 @@ final class PanelView extends View {
             case 32651: pointer = PointerIcon.TYPE_HELP; break;
             default: pointer = PointerIcon.TYPE_ARROW;
         }
-        setPointerIcon(PointerIcon.getSystemIcon(getContext(), pointer));
+        setPointerIcon(pointerIcon());
+    }
+
+    /** What a program's own pointer looks like, from now on. */
+    void setPointerPicture(Bitmap picture, int x, int y, int unit) {
+        cursorArt.picture(picture, x, y, unit);
+        ownIcon = cursorArt.icon(dp(24));
+        if (ownPointer()) invalidate();
+        setPointerIcon(pointerIcon());
+    }
+
+    private PointerIcon pointerIcon() {
+        return cursorShape == 1 && ownIcon != null ? ownIcon : PointerIcon.getSystemIcon(getContext(), pointer);
     }
 
     @Override
     public PointerIcon onResolvePointerIcon(MotionEvent e, int index) {
-        return PointerIcon.getSystemIcon(getContext(), pointer);
+        return pointerIcon();
     }
 
     // ---- The virtual mouse ----
@@ -1299,7 +1350,7 @@ final class PanelView extends View {
             mouseMoveAt = now;
             mouseSpeed = 0;
         }
-        float gain = 1 + 0.6f * smooth((mouseSpeed - 0.35f) / 1.15f);
+        float gain = (1 + 0.6f * smooth((mouseSpeed - 0.35f) / 1.15f)) * MouseCapture.speed(getContext());
         float sx = b.getWidth() / dst.width(), sy = b.getHeight() / dst.height();
         cursorX += dx * sx * gain;
         cursorY += dy * sy * gain;

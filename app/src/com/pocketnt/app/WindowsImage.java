@@ -22,6 +22,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Locale;
@@ -84,6 +87,7 @@ final class WindowsImage {
     final String url;
     final long size;
     final String x86;       // the number `pntsetup add ... x86` has for its 32-bit part; null where every Windows was installed with that
+    final boolean iso;      // a disc image the user chose: what gets installed is the .wim or .esd inside it
     private final String stem, sha256;
 
     private WindowsImage(String version, String build, String language, String name, String file, String id, String culture, long size,
@@ -96,6 +100,43 @@ final class WindowsImage {
         this.stem = "Windows11-" + version + "-Arm64-" + file;
         this.sha256 = sha256;
         this.x86 = x86;
+        this.iso = false;
+    }
+
+    /** A disc image, in the language this one is. Its size is whatever the disk has, and setup reads the .wim or .esd inside it. */
+    private WindowsImage(WindowsImage like, long size) {
+        this.version = like.version;
+        this.language = like.language;
+        this.name = like.name;
+        this.url = null;
+        this.size = size;
+        this.stem = null;
+        this.sha256 = null;
+        this.x86 = null;
+        this.iso = true;
+    }
+
+    /** The disc image of this language's Windows, ready to go where an .esd of it would. */
+    static WindowsImage ofIso(long size, Locale l) {
+        return new WindowsImage(of(l), size);
+    }
+
+    /**
+     * Whether the file is a disc image. Sector 16 of one names its volume descriptor: ISO 9660 says CD001, and the UDF
+     * that a Windows .iso carries as well says BEA01 or NSR02 (or NSR03 in addons). Nothing else has these bytes there.
+     */
+    static boolean looksIso(Context ctx, Uri u) {
+        try (ParcelFileDescriptor p = ctx.getContentResolver().openFileDescriptor(u, "r")) {
+            if (p == null) return false;
+            FileChannel c = new FileInputStream(p.getFileDescriptor()).getChannel();
+            c.position(32769);
+            byte[] b = new byte[5];
+            if (c.read(ByteBuffer.wrap(b)) != b.length) return false;
+            String id = new String(b, StandardCharsets.US_ASCII);
+            return id.equals("CD001") || id.equals("BEA01") || id.equals("NSR02") || id.equals("NSR03");
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
     }
 
     /** The one with this many bytes, which differ for all of them; null for a file that is none of them. */
@@ -315,6 +356,7 @@ final class WindowsImage {
 
     /** The connection is not encrypted, and a file from elsewhere can be anything: only these very bytes will do. */
     void check(Context ctx, Uri file, Progress progress) throws IOException, InterruptedException {
+        if (iso) return;  // nobody published a hash of the disc image; setup checks what it takes out of it
         MessageDigest d;
         try {
             d = MessageDigest.getInstance("SHA-256");

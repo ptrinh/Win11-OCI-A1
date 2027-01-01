@@ -26,7 +26,7 @@ static constexpr UINT_PTR kSlide = 1, kGlide = 2;
 static constexpr ULONGLONG kSlideTime = 100;  // ms
 
 static HWND g_window;
-static bool g_shown, g_looking, g_stale;
+static bool g_shown, g_looking;
 static std::vector<Program> g_all;
 static std::vector<std::wstring> g_pins;
 static std::wstring g_typed;
@@ -245,7 +245,8 @@ static void place() {
     if (!g_shown || !g_frame) return;
     const float left = 1 - std::min<float>(1, static_cast<float>(GetTickCount64() - g_opened) / kSlideTime);
     const RECT work = ui::work_area();
-    const int x = taskbar::in_the_middle() ? std::max<int>(work.left + px(12), (work.left + work.right - g_frame->width) / 2) : work.left + px(12);
+    const int side = (Canvas::from_right ? GetSystemMetrics(SM_CXSCREEN) - work.right : work.left) + px(12);  // that the taskbar begins at
+    const int x = taskbar::in_the_middle() ? std::max<int>(side, (work.left + work.right - g_frame->width) / 2) : side;
     g_frame->show(g_window, x, work.bottom - px(12) - g_frame->height + static_cast<int>(left * left * px(24)),
                   255 - static_cast<int>(left * 150));
 }
@@ -335,8 +336,9 @@ static void show() {
     SetForegroundWindow(g_window);
     SetFocus(g_window);
     SetTimer(g_window, kSlide, 15, nullptr);
-    if (g_stale) look();  // for next time: what was installed since
-    g_stale = true;
+    // What was installed since the list was made: it is there in a moment, in this menu. Also the first time, which may be long
+    // after the desktop came up, and is where somebody looks for the program they have just installed.
+    look();
 }
 
 static void launch(int item) {

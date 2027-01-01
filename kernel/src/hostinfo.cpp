@@ -577,6 +577,9 @@ HostMemory host_memory() {
         swap = std::min(swap, group.swap);
         unused = std::min(unused, swap - std::min(swap, group.swap_used));
     }
+    // Windows has a page file. The Linux of the Mac version has no swap: as much could be committed as is free, to the byte,
+    // and the speech library of Windows then says that there is no memory.
+    if (!swap) swap = unused = total / 8;
     available = std::min(total, available);
     mem_free = std::min(available, mem_free);
     // Approximate Windows commit by memory in use plus occupied swap, not Linux overcommit reservations.

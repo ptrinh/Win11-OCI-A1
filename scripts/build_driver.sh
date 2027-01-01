@@ -33,6 +33,12 @@ zig c++ -target $cpu-windows-gnu -std=c++20 -O2 -s -fno-exceptions -fno-rtti -fm
     -o ${dir}pntaudio$to.dll driver/audio/*.cpp driver/audio/pntaudio.def -lole32 -luser32
 rm -f ${dir}pntaudio$to.lib ${dir}pntaudio$to.pdb
 echo "[driver] ${dir}pntaudio$to.dll"
+# Windows Media Foundation transform backed by Android MediaCodec.
+zig c++ -target $cpu-windows-gnu -std=c++20 -O2 -s -fno-exceptions -fno-rtti -fms-extensions -shared \
+    -Wall -Wno-unused-parameter -Wno-cast-function-type \
+    -o ${dir}pntvideo$to.dll driver/video/{client,transform}.cpp driver/video/pntvideo.def -lmfplat -lole32 -lntdll
+rm -f ${dir}pntvideo$to.lib ${dir}pntvideo$to.pdb
+echo "[driver] ${dir}pntvideo$to.dll"
 # pntvk.dll, the Vulkan driver, which carries calls to the program with the host's (pntvk).
 zig c++ -target $cpu-windows-gnu -std=c++20 -O2 -s -fno-exceptions -fno-rtti -shared \
     -Wall -Wno-unused-parameter -Wno-missing-field-initializers -Wno-cast-function-type \
@@ -82,7 +88,7 @@ build x86 build/guest/ 32 & c=$!
 if [ $ec = 1 ]; then build_ec & d=$!; fi
 wait $a && wait $b && wait $c
 [ $ec = 0 ] || wait $d
-for k in vk sxs ui; do cp build/guest/x64/pnt$k.dll build/guest/pnt${k}64.dll; done
+for k in vk sxs ui video; do cp build/guest/x64/pnt$k.dll build/guest/pnt${k}64.dll; done
 if [ $ec = 0 ]; then
     for k in d3d audio gl; do cp build/guest/x64/pnt$k.dll build/guest/pnt${k}64.dll; done
 fi

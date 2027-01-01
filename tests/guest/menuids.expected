@@ -1,0 +1,21 @@
+gets a submenu: 1
+menu: [10 plain] [20 opens other]
+20 names: 1 opens other
+new text: 1
+grayed, was: 0
+default: 1, now 20
+menu: [10 plain] [20 opens gray renamed]
+inside, by the menu above: 1
+submenu: [30 within]
+20 names: 1 twin
+new text: 1
+menu: [10 plain] [20 opens gray renamed]
+submenu: [30 within] [20 changed]
+removed: 1
+menu: [10 plain] [20 opens gray renamed]
+submenu: [30 within]
+20 names: 1 opens renamed
+removed: 1
+menu: [10 plain]
+removed: 0
+[exit 0]

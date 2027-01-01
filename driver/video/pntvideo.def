@@ -1,0 +1,4 @@
+LIBRARY pntvideo.dll
+EXPORTS
+    DllGetClassObject = PntGetClassObject
+    DllCanUnloadNow = PntCanUnloadNow

@@ -295,14 +295,16 @@ bool same_memory(VkDevice d) {
             q = mmap(nullptr, 8192, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
         if (q != MAP_FAILED) {
             auto *a = static_cast<volatile uint32_t*>(p), *b2 = static_cast<volatile uint32_t*>(q);
-            good = true;
-            for (uint32_t i : {0u, 1023u, 1024u, 2047u}) {
-                a[i] = 0x504E5400 + i;
+            // Nothing is written through the descriptor before it has shown that it is this memory: llvmpipe's begins with what it keeps
+            // for itself, and the memory comes after that.
+            constexpr uint32_t kAt[] = {0, 1023, 1024, 2047};
+            for (uint32_t i : kAt) a[i] = 0x504E5400 + i;
+            __sync_synchronize();
+            good = std::all_of(std::begin(kAt), std::end(kAt), [&](uint32_t i) { return b2[i] == 0x504E5400 + i; });
+            if (good) {
+                for (uint32_t i : kAt) b2[i] = 0xA5A50000 + i;
                 __sync_synchronize();
-                good = good && b2[i] == 0x504E5400 + i;
-                b2[i] = 0xA5A50000 + i;
-                __sync_synchronize();
-                good = good && a[i] == 0xA5A50000 + i;
+                good = std::all_of(std::begin(kAt), std::end(kAt), [&](uint32_t i) { return a[i] == 0xA5A50000 + i; });
             }
             munmap(q, 8192);
         }

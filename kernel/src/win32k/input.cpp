@@ -3,6 +3,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
+#include <thread>
+#include <vector>
 
 #include "../nt/pad.hpp"
 #include "../boot.hpp"
@@ -511,6 +517,95 @@ void packet(Window* w, char16_t ch, bool down, u64 extra = 0, Call* call = nullp
     post_input(w, k.msg, k.legacy_vk, k.legacy_lp);
 }
 
+// A phone's input method and the extra key row send a tap without any time between down and up. DirectInput's
+// unbuffered GetDeviceState can miss both, even though its raw-input thread received them. A program in front that reads the
+// keyboard raw gets the key up a few frames later, from a thread of its own, so that the mouse and other keys do not wait for it.
+// Ordinary text fields and Windows SendInput keep their usual timing.
+struct LateUp {
+    u8 vk;
+    std::chrono::steady_clock::time_point due;
+};
+std::mutex g_late_mu;  // the user lock is taken first
+std::condition_variable g_late_cv;
+std::deque<LateUp> g_late;  // in the order in which they came; also keys whose time is over already, but which come after others
+
+void late_ups() {
+    for (;;) {
+        {
+            std::unique_lock lk(g_late_mu);
+            g_late_cv.wait(lk, [] { return !g_late.empty(); });
+            const auto due = g_late.front().due;
+            if (std::chrono::steady_clock::now() < due) {
+                g_late_cv.wait_until(lk, due);
+                continue;
+            }
+        }
+        UserGuard g;
+        u8 vk;
+        {
+            std::lock_guard lk(g_late_mu);
+            if (g_late.empty() || std::chrono::steady_clock::now() < g_late.front().due) continue;  // it went up meanwhile
+            vk = g_late.front().vk;
+            g_late.pop_front();
+        }
+        key(vk, false);
+    }
+}
+
+// The keys that are to go up do so now: all of them, or this one.
+void up_now(int vk = -1) {
+    std::vector<u8> up;
+    {
+        std::lock_guard lk(g_late_mu);
+        for (auto& l : g_late)
+            if (vk < 0 || l.vk == vk) up.push_back(l.vk);
+        std::erase_if(g_late, [&](const LateUp& l) { return vk < 0 || l.vk == vk; });
+    }
+    for (u8 k : up) key(k, false);
+}
+
+bool is_modifier(u8 vk) { return (vk >= 0x10 && vk <= 0x12) || (vk >= 0xA0 && vk <= 0xA5) || vk == 0x5B || vk == 0x5C; }
+
+// A modifier of the tap before would change the next key.
+void modifiers_up() {
+    bool late = false;
+    {
+        std::lock_guard lk(g_late_mu);
+        for (auto& l : g_late) late |= is_modifier(l.vk);
+    }
+    if (late) up_now();
+}
+
+// The user lock is held.
+void host_key(u8 vk, bool down, char16_t types = 0) {
+    static std::chrono::steady_clock::time_point pressed[256];
+    constexpr std::chrono::milliseconds kTap{50};
+    const auto now = std::chrono::steady_clock::now();
+    if (down) {
+        modifiers_up();
+        up_now(vk);  // the same key again
+        if (!(input_state().keys[vk] & 0x80)) pressed[vk] = now;
+        return key(vk, true, false, types);
+    }
+    if (input_state().keys[vk] & 0x80) {
+        const Queue* front = find_queue(foreground_thread());
+        const auto& raw = input_state().raw;
+        const bool polling = front && std::any_of(raw.begin(), raw.end(), [&](const auto& r) { return r.usage == 6 && r.pid == front->pid; });
+        std::lock_guard lk(g_late_mu);
+        if (std::any_of(g_late.begin(), g_late.end(), [&](const LateUp& l) { return l.vk == vk; })) return;
+        if ((polling && now - pressed[vk] < kTap) || !g_late.empty()) {
+            auto due = pressed[vk] + kTap;
+            if (!g_late.empty()) due = std::max(due, g_late.back().due);
+            g_late.push_back({vk, due});
+            static std::once_flag once;
+            std::call_once(once, [] { std::thread(late_ups).detach(); });
+            g_late_cv.notify_one();
+            return;
+        }
+    }
+    key(vk, false, false, types);
+}
+
 void character(u32 ch) {
     Window* w = keyboard_target();
     const u32 layout = thread_layout(w ? w->tid : 0);
@@ -522,19 +617,20 @@ void character(u32 ch) {
         const u32 mapped = key_for(layout, static_cast<char16_t>(ch));
         if (mapped != ~0u && !(mapped & 0x600)) {
             const u8 vk = static_cast<u8>(mapped & 0xFF);
+            modifiers_up();
             const u8* keys = input_state().keys;
             const bool caps = vk >= 'A' && vk <= 'Z' && (keys[0x14] & 1);
             const bool shift = ((mapped & 0x100) != 0) != caps && !(keys[0x10] & 0x80);
-            if (shift) key(0xA0, true);
-            key(vk, true, false, static_cast<char16_t>(ch));
-            key(vk, false);
-            if (shift) key(0xA0, false);
+            if (shift) host_key(0xA0, true);
+            host_key(vk, true, static_cast<char16_t>(ch));
+            host_key(vk, false);
+            if (shift) host_key(0xA0, false);
             return;
         }
     }
     if (ch == 8 || ch == 9 || ch == 13 || ch == 27) {  // these are keys, and programs look for them as such
-        key(static_cast<u8>(ch), true, false, static_cast<char16_t>(ch));
-        key(static_cast<u8>(ch), false);
+        host_key(static_cast<u8>(ch), true, static_cast<char16_t>(ch));
+        host_key(static_cast<u8>(ch), false);
         return;
     }
     auto put = [&](u32 unit) {
@@ -773,7 +869,7 @@ void input_line(const std::string& line) {
             Input& in = input_state();
             in.alt_alone = in.win_alone = false;
             in.lang_pending = 0;
-        } else key(static_cast<u8>(vk), down != 0, false, static_cast<char16_t>(ch));
+        } else host_key(static_cast<u8>(vk), down != 0, static_cast<char16_t>(ch));
         break;
     }
     case 'c': {

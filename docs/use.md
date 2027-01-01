@@ -19,6 +19,8 @@ This page is about phones and tablets. The keys, the clipboard and the files on 
 | four fingers, up or down | the window larger or smaller |
 | tap with four fingers | the notification area |
 
+For drawing and for marking text, turn on **One finger draws and drags, two fingers scroll** in the menu, **Display**.
+
 Three and four fingers work while the picture is not zoomed, and only where Android does not take them for itself: many phones
 make a screenshot with three. Their settings can turn that off.
 
@@ -78,9 +80,9 @@ In editors that support paragraph direction, **Ctrl+Right Shift** sets the parag
 Ctrl+Right Shift / Ctrl+Left Shift only reach the program, so they set the paragraph direction and the keyboard
 stays as it is. PocketNT shows the keyboard name after each switch.
 
-*Mouse and trackpad for Windows only* is in the menu while one is connected. Android then keeps no gestures and no edges of the screen for
-itself, and the pointer is the one of the virtual mouse. Choose it again to go back. Games that keep the mouse in their window need this; a
-finger can still tap outside of it.
+*Capture mouse* in the menu gives a mouse or trackpad to Windows alone. Android then keeps no gestures and no edges of the screen for
+itself, and the pointer is the one of the virtual mouse. Touch the screen or the menu button of the taskbar to open the menu, and choose it again to go back. Games that keep
+the mouse in their window get this by themselves, and so does an external display. *Pointer speed* is in the same menu.
 
 *Keyboard with keys for Windows only* is there too while such a keyboard is connected. Its letters then go to Windows at once, and never to Android's
 input method. Without it, an input method that makes characters of several letters gets them first, with Backspace, Esc and the arrows, and a tap of

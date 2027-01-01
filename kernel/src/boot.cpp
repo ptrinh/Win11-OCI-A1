@@ -28,6 +28,8 @@
 #include "fs.hpp"
 #include "image.hpp"
 #include "debug.hpp"
+#include "nt/debug.hpp"
+#include "linux.hpp"
 #include "hostinfo.hpp"
 #include "ke.hpp"
 #include "log.hpp"
@@ -771,6 +773,8 @@ static std::u16string fewer_processes(const std::u16string& image, const std::u1
     u64 p = proc.peb ? proc.peb : alloc_guest(g_wow ? 0x2000 : 0x1000);
     proc.peb = p;
     *gp<u64>(p + peb::Mutant) = ~0ull;
+    *gp<u8>(p + 2) = spec.debug ? 1 : 0;  // PEB.BeingDebugged
+    if (g_wow) *gp<u8>(p + kWowPeb + 2) = spec.debug ? 1 : 0;
     // BitField: IsProtectedProcessLight. Not IsProtectedProcess, with which user32.dll does not start; who asks for the
     // protection gets it.
     if ((spec.protection & 7) == 1) *gp<u8>(p + 3) |= 0x40;
@@ -973,25 +977,54 @@ static std::u16string fewer_processes(const std::u16string& image, const std::u1
     Context ctx{};
     debug_image_mapped(narrow(exe->nt_path), eb);
     debug_image_mapped("ntdll.dll", nb);
+    record_module_load(exe->nt_path, eb, exe->img.size_of_image, eb + exe->img.entry_rva);
+    record_module_load(u"\\??\\C:\\Windows\\System32\\ntdll.dll", nb, ntdll->img.size_of_image, nb + ntdll->img.entry_rva);
     cpu_first_context(ctx, *th);
     PN_INFO("[boot] %s at %llx, ntdll at %llx, PEB %llx, TEB %llx", narrow(image_dos).c_str(), (unsigned long long)eb,
             (unsigned long long)nb, (unsigned long long)p, (unsigned long long)th->teb);
     // A child tells its parent where things are, then waits for NtResumeThread.
     proc.main_tid = th->tid;
+    proc.main_teb = th->teb;
     proc.params = pp;
     proc.command_line = cmdline;
     proc.image = image_information(exe->img);
     proc.image.TransferAddress = eb + exe->img.entry_rva;
+    if (spec.debug) {
+        proc.debug_host_pid = spec.debug_host_pid;
+        proc.debug_object_id = spec.debug_object_id;
+        proc.no_debug_inherit = spec.no_debug_inherit;
+    }
+    th->first = ctx;
+    th->started = false;
     g_wow_up = g_wow;
     ensure_namespace();
     ke::start();
+    if (spec.debug && proc.cell) {
+        proc.cell->debug_host_pid = spec.debug_host_pid;
+        proc.cell->debug_object_id = spec.debug_object_id;
+        proc.cell->no_debug_inherit = spec.no_debug_inherit;
+    }
+    linux_allow_peers();
     if (spec.child) {
-        child_report_ready(p, pp, th->tid);
+        child_report_ready(p, pp, th->tid, th->teb, eb);
         child_wait_resume();
     }
     console_watch();
     trap_thread_init(th.get());
+    if (spec.debug) {
+        debug_notify_process_create(exe->nt_path, eb, eb + exe->img.entry_rva);
+        debug_notify_module_load(ntdll->nt_path, nb, ntdll->img.size_of_image, nb + ntdll->img.entry_rva);
+    }
+    {
+        std::lock_guard lk(wait_mutex());
+        if (th->set_context) {
+            ctx = *th->set_context;
+            th->set_context.reset();
+        }
+        th->started = true;
+    }
     run_initial_thread(th.get(), ctx);
+    __builtin_unreachable();
 }
 
 }  // namespace pn

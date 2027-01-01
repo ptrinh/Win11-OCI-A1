@@ -45,6 +45,11 @@ static void key(WORD vk, DWORD flags) {
     pump();
 }
 
+// Register for the main window from a short-lived worker, as DirectInput may do during initialization.
+static DWORD WINAPI register_input(void* devices) {
+    return RegisterRawInputDevices(static_cast<RAWINPUTDEVICE*>(devices), 2, sizeof(RAWINPUTDEVICE));
+}
+
 int main() {
     WNDCLASSW wc{};
     wc.lpfnWndProc = proc;
@@ -67,7 +72,14 @@ int main() {
         printf("type %lu, info %d, a name %d\n", info.dwType, r == sizeof info, name > 10);
     }
     RAWINPUTDEVICE d[2] = {{1, 2, 0, nullptr}, {1, 6, 0, w}};
-    printf("registered %d\n", RegisterRawInputDevices(d, 2, sizeof d[0]));
+    HANDLE worker = CreateThread(nullptr, 0, register_input, d, 0, nullptr);
+    DWORD registered = 0;
+    if (worker) {
+        WaitForSingleObject(worker, INFINITE);
+        GetExitCodeThread(worker, &registered);
+        CloseHandle(worker);
+    }
+    printf("registered %lu\n", registered);
     SetCursorPos(100, 100);
     mouse(MOUSEEVENTF_MOVE, 30, -20, 0);
     mouse(MOUSEEVENTF_MOVE, -500, 0, 0);  // further than the edge

@@ -22,6 +22,7 @@ struct HostGpuInfo {
     u8 device_uuid[16] = {}, driver_uuid[16] = {};
     std::vector<HostGpuHeap> heaps;
     bool has_memory_budget = false;
+    bool older = false;  // the driver draws right only without the newer ways
 };
 
 // Asks pntgpu --info once in a session. Invalid when Vulkan or pntgpu is not there.

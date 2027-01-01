@@ -76,5 +76,24 @@ inline const char16_t *text_in(unsigned lcid, Text t) {
 
 #ifdef _WIN32
 inline const wchar_t *text_of(Text t) { return reinterpret_cast<const wchar_t *>(text_in(GetUserDefaultUILanguage(), t)); }
-inline bool right_to_left() { return PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_ARABIC; }
+// The languages Windows writes from the right: Arabic, Hebrew, and the others of that script.
+inline bool right_to_left() {
+    switch (PRIMARYLANGID(GetUserDefaultUILanguage())) {
+        case 0x01:  // Arabic
+        case 0x0A:  // Syriac
+        case 0x0D:  // Hebrew
+        case 0x20:  // Urdu
+        case 0x29:  // Persian
+        case 0x2D:  // Divehi
+        case 0x3D:  // Yiddish
+        case 0x59:  // Sindhi
+        case 0x60:  // Kashmiri
+        case 0x63:  // Pashto
+        case 0x80:  // Uighur
+        case 0x92:  // Central Kurdish
+            return true;
+        default:
+            return false;
+    }
+}
 #endif

@@ -499,12 +499,12 @@ static void pieces_ready(u64 at, const ImageInfo& img, u64 bytes) {
     pieces_mapped(start, bytes);
 }
 
-static void protect_section(u64 at, const ImageInfo& img, const ImageInfo::Sec& sc, u32 prot) {
+static void protect_section(u64 at, const ImageInfo& img, const ImageInfo::Sec& sc, u32 prot, bool image_cow = false) {
     u64 sb = at + align_down(sc.va, kPage);
     u64 ss = align_up(at + sc.va + std::max(sc.vsize, sc.raw_size), kPage) - sb;
     u32 old;
     if (sb + ss > at + img.size_of_image) ss = at + img.size_of_image - sb;
-    if (sb < at + img.size_of_image && ss) AddressSpace::get().protect(sb, ss, prot, old);
+    if (sb < at + img.size_of_image && ss) AddressSpace::get().protect(sb, ss, prot, old, image_cow);
 }
 
 // ---- images that processes share ----
@@ -816,7 +816,13 @@ static NTSTATUS map_image_impl(const std::shared_ptr<Section>& sec, u64& base, u
     u64 hb = at, hs = align_up(img.size_of_headers, kPage);
     u32 old;
     as.protect(hb, hs, PAGE_READONLY, old);
-    for (auto& sc : img.sections) protect_section(at, img, sc, section_protection(sc.chars));
+    for (auto& sc : img.sections) {
+        u32 prot = section_protection(sc.chars);
+        // These image pages are already private on the host. Keep the Windows
+        // copy-on-write protection until the guest actually writes a page.
+        const bool image_cow = img.x86() && prot == PAGE_WRITECOPY && !(sc.chars & 0x10000000 /* IMAGE_SCN_MEM_SHARED */);
+        protect_section(at, img, sc, prot, image_cow);
+    }
     base = at;
     if (ec_view()) ec_mark_image(at);
     return st::SUCCESS;
@@ -824,6 +830,7 @@ static NTSTATUS map_image_impl(const std::shared_ptr<Section>& sec, u64& base, u
 
 // Where the filter does not see every system call, those in Windows' DLLs become an instruction that always faults.
 static void replace_calls(const Section& sec, u64 base) {
+    if (sec.img.x86()) return;  // the DLLs for 32-bit programs have the same names, and other code
     const std::string& path = sec.host_path;
     const size_t slash = path.rfind('/');
     const char* name = path.c_str() + (slash == std::string::npos ? 0 : slash + 1);

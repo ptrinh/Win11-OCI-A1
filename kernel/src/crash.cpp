@@ -75,10 +75,11 @@ const char* fast_fail(u64 code) {
     return code < std::size(kNames) && *kNames[code] ? kNames[code] : "a check";
 }
 
-std::string file_name(const std::u16string& path) {
+std::u16string file_u16(const std::u16string& path) {
     const size_t at = path.find_last_of(u"\\/");
-    return narrow(at == path.npos ? path : path.substr(at + 1));
+    return at == path.npos ? path : path.substr(at + 1);
 }
+std::string file_name(const std::u16string& path) { return narrow(file_u16(path)); }
 
 // An address by the module that it is in; of other places, what they are.
 std::string place(u64 at, bool dated = false) {
@@ -100,7 +101,8 @@ std::string place(u64 at, bool dated = false) {
         if (date) std::snprintf(b, sizeof b, " (of %08x)", date), s += b;
         return s;
     }
-    std::snprintf(b, sizeof b, "%llx (%s)", (unsigned long long)at, m.Protect & 0xF0 ? "code made while it ran" : "data");
+    const auto sec = as.section_at(at);
+    std::snprintf(b, sizeof b, "%llx (%s)", (unsigned long long)at, sec && sec->translated ? "code kept of an earlier run" : m.Protect & 0xF0 ? "code made while it ran" : "data");
     return b;
 }
 
@@ -240,21 +242,16 @@ std::string exception_of(const ExceptionRecord& r) {
 }
 
 // A program that gives up, by abort() or a fast fail, often does so because of an exception. Its record is still on the stack.
-// In a 32-bit program the last handler has gone back over it by then, and it is below the stack's end.
+// In a 32-bit program the last handler has gone back over it by then, and it is below the stack's end. So it is in an x64 program that
+// handled it nowhere: ntdll ends it from where the thread began, and all that it had called is below.
 std::string on_the_stack(ucontext_t* uc, u32 status) {
     auto& as = AddressSpace::get();
     const u64 top = (g_wow ? stack_of_32(uc) : uc_sp(uc)) & ~7ull, from = g_wow && top > 0x8000 ? top - 0x4000 : top;
-    bool there = false;
-    for (u64 at = from; from && at < top + 0x10000; at += g_wow ? 4 : 8) {
-        if (at == from || !(at & 0xFFF)) there = as.readable(at, 8);
-        if (!there) {
-            if (at >= top) break;
-            continue;
-        }
+    auto look = [&](u64 at) -> std::string {
         const u32 code = *gp<u32>(at);
-        if (at < top && code != status) continue;  // may be from long ago
-        if (code != status && code != 0xE06D7363 && code != 0xE0434352 && code != 0xC0000005 && code != 0xE0000008 && code != 0xC06D007E && code != 0xC06D007F && code != 0xC00000FD) continue;
-        if (!as.readable(at, 0x98) || *gp<u32>(at + 4) > 0xFF) continue;
+        if (at < top && code != status) return {};  // may be from long ago
+        if (code != status && code != 0xE06D7363 && code != 0xE0434352 && code != 0xC0000005 && code != 0xE0000008 && code != 0xC06D007E && code != 0xC06D007F && code != 0xC00000FD) return {};
+        if (!as.readable(at, 0x98) || *gp<u32>(at + 4) > 0xFF) return {};
         u64 p[15] = {}, where;
         u32 n;
         if (g_wow) {
@@ -265,10 +262,27 @@ std::string on_the_stack(ucontext_t* uc, u32 status) {
             if (n <= 15) std::memcpy(p, gp<u64>(at) + 4, n * 8);
         }
         MemInfo m;
-        if (n > 15 || (code == 0xC0000005 && n != 2)) continue;
-        if (code != 0xC0000005 && (where < 0x10000 || where >= as.limit() || !as.query(where & ~0xFFFull, m) || !(m.Protect & 0xF0))) continue;
-        if (code == 0xE06D7363 && (n < 3 || (p[0] & 0xFFFFFFF0) != 0x19930520)) continue;
+        if (n > 15 || (code == 0xC0000005 && n != 2)) return {};
+        if (code != 0xC0000005 && (where < 0x10000 || where >= as.limit() || !as.query(where & ~0xFFFull, m) || !(m.Protect & 0xF0))) return {};
+        if (code == 0xE06D7363 && (n < 3 || (p[0] & 0xFFFFFFF0) != 0x19930520)) return {};
         return exception_of(code, where, p, n, g_wow) + (at < top ? "\n  called from " + stack_calls(at, 32) : "");
+    };
+    bool there = false;
+    for (u64 at = from; from && at < top + 0x10000; at += g_wow ? 4 : 8) {
+        if (at == from || !(at & 0xFFF)) there = as.readable(at, 8);
+        if (!there) {
+            if (at >= top) break;
+            continue;
+        }
+        if (std::string s = look(at); !s.empty()) return s;
+    }
+    if ((g_ec || !kArm) && !g_wow && t_self && t_self->teb) {  // the highest is the program's own: the others are copies, or older
+        const u64 end = std::max(*gp<u64>(t_self->teb + 0x10), top - std::min<u64>(top, 1 << 20));  // NT_TIB::StackLimit
+        for (u64 at = top - 8; at >= end && at < top; at -= 8) {
+            if (at == top - 8 || (at & 0xFFF) == 0xFF8) there = as.readable(at & ~0xFFFull, 0x1000);
+            if (!there) break;
+            if (std::string s = look(at); !s.empty()) return s;
+        }
     }
     return {};
 }
@@ -358,10 +372,38 @@ std::string memory() {
     return b;
 }
 
+// What the translator kept of a program may be damaged, as when Android ended the app while it was written. It is used all the same, and
+// the program fails at each start, forever. So what it failed in is not used again, or all that it had when it was the translator that
+// failed. It is translated anew, which costs no more than one slower start.
+std::atomic<u64> g_last_pc{0};  // of the last exception
+
+std::string forget_translation(ucontext_t* uc, const ExceptionRecord* rec) {
+    std::string out;
+#ifdef __aarch64__
+    auto& as = AddressSpace::get();
+    std::vector<std::shared_ptr<Section>> bad;
+    for (const u64 at : {rec ? static_cast<u64>(rec->ExceptionAddress) : g_last_pc.load(), g_last_pc.load(), uc_pc(uc), static_cast<u64>(uc->uc_mcontext.regs[30])}) {
+        const auto sec = at >= 0x10000 && at < as.limit() ? as.section_at(at) : nullptr;
+        if (!sec) continue;
+        if (sec->translated) bad.push_back(sec);
+        else if (sec->image && upcase(file_u16(sec->nt_path)).starts_with(u"XTAJIT"))
+            for (auto& s : as.sections())
+                if (s && s->translated) bad.push_back(s);
+    }
+    size_t n = 0;
+    for (auto& s : bad)
+        if (::unlink(s->host_path.c_str()) == 0 && ++n <= 3) out += (n > 1 ? ", " : "") + s->host_path.substr(s->host_path.rfind('/') + 1);
+    if (n > 3) out += " and " + std::to_string(n - 3) + " more";
+    if (n) out = "\n  kept of its translation, and not used again: " + out;
+#endif
+    return out;
+}
+
 }  // namespace
 
 void crash_seen(ucontext_t* uc, const ExceptionRecord& rec) {
     if (!t_self || !t_self->teb || !process().cell) return;
+    g_last_pc = static_cast<u64>(rec.ExceptionAddress);
     // Some programs live with exceptions by the thousand, always from the same places. Each place counts once.
     static std::array<std::atomic<u64>, 64> places;
     static std::atomic<u32> written{0};
@@ -386,12 +428,15 @@ void crash_ends(ucontext_t* uc, const char* how, u32 status, const ExceptionReco
     if (rec) s += " " + exception_of(*rec);
     else s += ", status " + number(status);
     s += "\n  called from " + callers(uc);
-    if (!rec || rec->ExceptionCode == st::BREAKPOINT)
-        if (const std::string e = on_the_stack(uc, status); !e.empty()) s += "\n  because of " + e;
+    std::string why, last;
+    if (!rec || rec->ExceptionCode == st::BREAKPOINT) why = on_the_stack(uc, status);
     if (!rec && p.cell) {
         ke::Guard g;
-        if (!p.cell->last_exception.empty()) s += "\n  its last exception: " + std::string(p.cell->last_exception.data(), p.cell->last_exception.size());
+        last.assign(p.cell->last_exception.data(), p.cell->last_exception.size());
     }
+    if (!why.empty() && !last.starts_with(why.substr(0, why.find('\n')))) s += "\n  because of " + why;
+    if (!last.empty()) s += "\n  its last exception: " + last;
+    s += forget_translation(uc, rec);
     std::snprintf(b, sizeof b, "\n  %zu threads, the program has %ld MB, ", live_thread_count(), resident(getpid()));
     write_down(s + b + memory());
 }

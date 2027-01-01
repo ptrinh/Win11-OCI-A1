@@ -30,6 +30,7 @@ if [ ${#names[@]} -eq 0 ]; then
     for f in tests/guest/*.cmd; do
         n=$(basename "$f" .cmd)
         [[ $n == _* ]] && continue  # helpers that tests call
+        [[ $n == imagecow && -z "${X86:-}" ]] && continue  # PE32 image data
         [[ -n "${X86:-}" && ( $n == atomics || $n == answers ) ]] && continue  # these know 64-bit processors and structures only
         [ -f "tests/guest/$n.expected" ] || [ $update = 1 ] || continue
         names+=("$n")
@@ -39,7 +40,7 @@ fi
 machine=$(adb shell uname -m </dev/null | tr -d '\r')
 if [ "${NO_BUILD:-0}" != 1 ]; then
     ./scripts/build_kernel.sh >/dev/null
-    adb push -q build/android/{pocketnt,pntgpu,pntvk,pntsound} "$PNT_DIR/"
+    adb push -q build/android/{pocketnt,pntgpu,pntvk,pntvideo,pntsound} "$PNT_DIR/"
 fi
 adb shell "mkdir -p $PNT_DIR/rootfs/t"
 adb push -q tests/guest/*.cmd tests/guest/*.vbs tests/guest/*.cs "$PNT_DIR/rootfs/t/"
@@ -49,15 +50,15 @@ if command -v zig >/dev/null; then
     [ "${NO_BUILD:-0}" = 1 ] || { ./scripts/build_driver.sh && ./scripts/build_shell.sh; } >/dev/null
     if [ "$machine" = x86_64 ]; then  # a Windows for x64
         [ -n "${X86:-}" ] || X64=1
-        [ -f build/guest/x64/pntd3d.dll ] && adb push -q build/guest/x64/pnt{d3d,audio,vk,gl,sxs,ui}.dll "$PNT_DIR/rootfs/Windows/System32/"
+        [ -f build/guest/x64/pntd3d.dll ] && adb push -q build/guest/x64/pnt{d3d,audio,vk,gl,sxs,ui,video}.dll "$PNT_DIR/rootfs/Windows/System32/"
         [ -f build/guest/pntshell64.exe ] && adb push -q build/guest/pntshell64.exe "$PNT_DIR/rootfs/Windows/System32/pntshell.exe"
     else
-        [ -f build/guest/pntd3d.dll ] && adb push -q build/guest/pnt{d3d,audio,vk,gl,sxs,ui}{,64}.dll "$PNT_DIR/rootfs/Windows/System32/"
+        [ -f build/guest/pntd3d.dll ] && adb push -q build/guest/pnt{d3d,audio,vk,gl,sxs,ui,video}{,64}.dll "$PNT_DIR/rootfs/Windows/System32/"
         [ -f build/guest/pntshell.exe ] && adb push -q build/guest/pntshell.exe "$PNT_DIR/rootfs/Windows/System32/"
     fi
     [ -f driver/vulkan/pntvk.json ] && adb push -q driver/vulkan/pntvk.json "$PNT_DIR/rootfs/Windows/System32/"
     if [ -n "${X86:-}" ]; then
-        for d in d3d audio vk gl sxs ui; do adb push -q build/guest/pnt${d}32.dll "$PNT_DIR/rootfs/Windows/SysWOW64/pnt$d.dll"; done
+        for d in d3d audio vk gl sxs ui video; do adb push -q build/guest/pnt${d}32.dll "$PNT_DIR/rootfs/Windows/SysWOW64/pnt$d.dll"; done
         adb push -q driver/vulkan/pntvk.json "$PNT_DIR/rootfs/Windows/SysWOW64/"
         adb shell "cp $PNT_DIR/rootfs/Windows/System32/pntshell.exe $PNT_DIR/rootfs/Windows/SysWOW64/"
     fi
@@ -87,6 +88,7 @@ if command -v zig >/dev/null; then
     guest handover
     guest starting
     guest errormode -lntdll
+    guest debug -lntdll
     guest suspend -luser32
     guest keys -luser32
     guest layouts -luser32
@@ -99,14 +101,17 @@ if command -v zig >/dev/null; then
     guest captured -luser32
     guest resting -luser32
     guest setcursor -luser32
+    guest framepointers -luser32
     guest guards
     guest layered -lgdi32 -luser32
     guest memorydc -lgdiplus -lgdi32 -luser32
     guest hiddendc -lgdi32 -luser32
+    guest printwindow -ld3d11 -ldxgi -lgdi32 -luser32
     guest messages -luser32
     guest messagepos -luser32
     guest automation -lole32 -loleaut32 -luser32
     guest msgwait -luser32
+    guest dispatchidle -luser32
     guest signals -luser32
     guest threads -lgdi32 -luser32
     guest newapc
@@ -120,6 +125,7 @@ if command -v zig >/dev/null; then
     guest objectinfo -luser32
     guest sameserial
     guest monitorof -luser32
+    guest popupplace -luser32
     guest fullmode -luser32
     guest sharing
     guest shorter
@@ -144,6 +150,7 @@ if command -v zig >/dev/null; then
     guest newconsole -Wl,--subsystem,windows
     guest openmsi -lshell32
     guest closing -luser32
+    guest menuids -luser32
     guest minimized -luser32 -municode
     guest classmodule -luser32
     guest unmoved -luser32
@@ -168,6 +175,7 @@ if command -v zig >/dev/null; then
     guest extendview
     guest handedpipe -municode
     guest codedata
+    [ -z "${X86:-}" ] || guest imagecow
     guest dibs -luser32 -lgdi32 -lcomctl32
     guest gpu -ld3d11 -ld3dcompiler_47 -ldxguid
     guest profile -luserenv -ladvapi32
@@ -178,6 +186,8 @@ if command -v zig >/dev/null; then
     guest serviceorder -ladvapi32 -municode
     guest clients -lole32 -luser32 -luuid
     guest clientgone -lrpcrt4 -lntdll
+    guest canceled -lntdll
+    guest canceledcalls -lrpcrt4 -luser32
     guest direct3d -ld3d12 -ld3d9 -ldxgi -ld3dcompiler_47 -luser32 -lgdi32
     guest vk_smoke
     guest vk_objects
@@ -216,6 +226,7 @@ if command -v zig >/dev/null; then
     guest pieces
     guest unanswered -lrpcrt4
     guest pointers -luser32
+    guest pointermove -luser32
     guest clrhost
     guest connections -lws2_32 -lmswsock -liphlpapi -lsetupapi -lcfgmgr32
     guest datagrams -lws2_32
@@ -244,6 +255,7 @@ if command -v zig >/dev/null; then
     guest todesktop -luser32
     guest reframe -luser32 -lgdi32
     guest layers -luser32 -lgdi32
+    guest movingwall -luser32 -lgdi32
     guest menuvisuals -ld3d11 -ldxgi -ldcomp -lgdi32 -luser32
     guest folders -lshell32 -lole32 -luuid
     guest records -lole32 -loleaut32 -luuid
@@ -256,6 +268,8 @@ if command -v zig >/dev/null; then
     guest scrollover -lgdi32 -luser32
     guest siblings -luser32 -lgdi32
     guest counters -lpdh -luser32
+    guest countergone -lpdh
+    guest mediacontrols -luser32
     guest scaling -ld3d11 -ldxgi -ldxguid -luser32 -lgdi32
     guest disc
     guest masks
@@ -263,6 +277,7 @@ if command -v zig >/dev/null; then
     guest regiondc -lgdi32 -luser32
     guest scrollpaint -lgdi32 -luser32
     guest rawinput -luser32
+    guest keypoll -ldinput8 -ldxguid -luser32
     guest gamepad -lsetupapi -lcfgmgr32 -lhid -ldinput8 -ldxguid -lxinput1_4 -luser32
     guest waitable -ld3d11 -ldxgi -ldxguid -luser32
     guest pace -ld3d11 -ldxgi -ldxguid -luser32  # and for pace_gpu
@@ -306,13 +321,15 @@ for n in "${names[@]}"; do
             adb shell "mkdir -p $PNT_DIR/rootfs/t/limits && cd $PNT_DIR/rootfs/t/limits && echo '150000 100000' >cpu.max && echo 1073741824 >memory.max && echo 268435456 >memory.current" </dev/null
         [ "$n" = gpu ] && env+=" POCKETNT_GPU_LACKS=transcode"  # its block scenes compare random bytes with WARP
         [[ $n == powersettings || $n == typing ]] && env+=" POCKETNT_INPUT=rootfs/t/input.txt"
+        [ "$n" = movingwall ] && env+=" POCKETNT_DPI=96 POCKETNT_SCREEN_SIZE=1280x800"
         [ "$n" = langswitch ] && env+=" POCKETNT_KEYBOARD=00000409,00000419 POCKETNT_KEYBOARD_EXTRA=00000409,0000040D,0002040D POCKETNT_CTRL_SHIFT_LAYOUT=1 POCKETNT_INPUT=rootfs/t/input.txt"
-        [ "$n" = crashlog ] && env+=" POCKETNT_VERSION=0.6.0 POCKETNT_CRASHES=$PNT_DIR/rootfs/t/crashes.txt" && adb shell "rm -f $PNT_DIR/rootfs/t/crashes.txt" </dev/null
+        [ "$n" = crashlog ] && env+=" POCKETNT_VERSION=9.9.9 POCKETNT_CRASHES=$PNT_DIR/rootfs/t/crashes.txt" && adb shell "rm -f $PNT_DIR/rootfs/t/crashes.txt" </dev/null
         [ "$n" = substitute ] && env+=" POCKETNT_KEYBOARD=00000409,0000042a=00000409"
         [ "$n" = direction ] && env+=" POCKETNT_KEYBOARD=00000409,0000040D,0002040D POCKETNT_INPUT=rootfs/t/input.txt"
         [ "$n" = networks ] && env+=" POCKETNT_INPUT=$PNT_DIR/rootfs/t/net.in" && adb shell ": > $PNT_DIR/rootfs/t/net.in" </dev/null
         [ "$n" = barscale ] && env+=" POCKETNT_DPI=96 POCKETNT_SCREEN_SIZE=1280x800 POCKETNT_INPUT=$PNT_DIR/rootfs/t/bar.in" && adb shell ": > $PNT_DIR/rootfs/t/bar.in" </dev/null
         [ "$n" = gamepad ] && env+=" POCKETNT_INPUT=$PNT_DIR/rootfs/t/pad.in" && adb shell ": > $PNT_DIR/rootfs/t/pad.in" </dev/null
+        [ "$n" = keypoll ] && env+=" POCKETNT_INPUT=$PNT_DIR/rootfs/t/keypoll.in" && adb shell ": > $PNT_DIR/rootfs/t/keypoll.in" </dev/null
         if [[ $n == live_dpi || $n == startscale ]]; then
             adb shell "cd $PNT_DIR && : >rootfs/t/$n.in"
             env+=" POCKETNT_DPI=96 POCKETNT_SCREEN_SIZE=1280x800 POCKETNT_INPUT=$PNT_DIR/rootfs/t/$n.in"

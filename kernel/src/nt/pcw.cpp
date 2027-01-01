@@ -290,6 +290,15 @@ NTSTATUS pcw_ioctl(Call& c, const std::shared_ptr<File>& f, u32 code, u64 in, u3
             info = 4;
             break;
         }
+        case 0x22400B: {  // take an item out {item, -, query:64}. advapi32.dll has freed what it finds the item's data by
+            if (in_len < 0x10) return st::INVALID_PARAMETER;
+            NTSTATUS rs = st::SUCCESS;
+            auto q = query_of(rs, *gp<u64>(in + 8));
+            if (!q) return rs ? rs : st::INVALID_PARAMETER;
+            std::lock_guard lk(q->mu);
+            if (!std::erase_if(q->items, [&](const Item& item) { return item.id == *gp<u32>(in); })) return st::NOT_FOUND;
+            break;
+        }
         case 0x22400F: {  // what the reader wants to find an item's data by {item, -, query:64, user data:64}
             if (in_len < 0x18) return st::INVALID_PARAMETER;
             NTSTATUS rs = st::SUCCESS;

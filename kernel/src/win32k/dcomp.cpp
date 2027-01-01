@@ -29,6 +29,7 @@
 #include "blend.hpp"
 #include "draw.hpp"
 #include "dxgk.hpp"
+#include "gpu.hpp"
 #include "internal.hpp"
 #include "win32k.hpp"
 #include "window.hpp"
@@ -1212,6 +1213,14 @@ NTSYS(NtUserCreateDCompositionHwndTarget) {
 }
 NTSYS(NtUserDestroyDCompositionHwndTarget) { return 1; }
 
+// NtUserGetResizeDCompositionSynchronizationObject(hwnd, handle* out): return a signaled event handle so callers
+// coordinating DComp resize do not receive STATUS_NOT_IMPLEMENTED / an uninitialized handle.
+NTSYS(NtUserGetResizeDCompositionSynchronizationObject) {
+    if (!window(c.arg(0)) || !c.arg(1)) return 0;
+    put_word(c.arg(1), handles().insert(std::make_shared<Event>(true, true), 0x1F0003));
+    return 1;
+}
+
 // NtCreateCompositionInputSink({size, for whom...}*, handle* out): takes the input of what is composed in a window. Here the
 // window gets it anyway.
 NTSYS(NtCreateCompositionInputSink) {
@@ -1219,5 +1228,21 @@ NTSYS(NtCreateCompositionInputSink) {
     put_word(c.arg(1), handles().insert(std::make_shared<Generic>(pn::ObjType::Other), 0x1F0003));
     return st::SUCCESS;
 }
+
+// NtDCompositionSetChannelConnectionId(channel, ...): associates a composition channel with a connection id.
+NTSYS(NtDCompositionSetChannelConnectionId) {
+    return object_as<Channel>(c.arg(0)) ? st::SUCCESS : st::INVALID_HANDLE;
+}
+
+// NtQueryCompositionInputSinkLuid(sink, LUID* out, ...): returns the adapter LUID used for composition.
+NTSYS(NtQueryCompositionInputSinkLuid) {
+    if (!c.arg(1)) return st::INVALID_PARAMETER;
+    *gp<u32>(c.arg(1)) = gpu_enabled() ? gpu_luid_low() : 0x9A5E;
+    *gp<u32>(c.arg(1) + 4) = gpu_luid_high();
+    return st::SUCCESS;
+}
+
+// NtCompositionSetDropTarget(sink, ...): registers a drop target on a composition input sink.
+NTSYS(NtCompositionSetDropTarget) { return st::SUCCESS; }
 
 }  // namespace pn::win32k

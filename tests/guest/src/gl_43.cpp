@@ -409,14 +409,14 @@ static void state() {
     // Mali's GPUs up to the G78 have one viewport only: there both are drawn on the first, one after the other.
     printf("viewports: %d\n", (one[1] == 255 && !one[2] && two[2] == 255 && !two[1]) || (one[2] == 255 && !two[2]));
     glViewport(0, 0, 64, 64);
-    // Each picture is mixed in its own way.
+    // Each picture is mixed in its own way. Fifths are whole numbers of 255ths: nothing is left to how a driver rounds.
     const GLuint second = texture(GL_RGBA8, 64, 64);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, second, 0);
     const GLenum both[] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
-    glDrawBuffers(2, both), glClearColor(0.25f, 0.25f, 0.25f, 1), glClear(GL_COLOR_BUFFER_BIT);
+    glDrawBuffers(2, both), glClearColor(0.2f, 0.2f, 0.2f, 1), glClear(GL_COLOR_BUFFER_BIT);
     program(kAll, "flayout(location = 0) out vec4 a; layout(location = 1) out vec4 b; layout(location = 5) uniform vec4 c; void main() { a = c; b = c; }");
     glGetIntegerv(GL_CURRENT_PROGRAM, &p);
-    glProgramUniform4f(GLuint(p), 5, 0.5f, 0, 0, 1);
+    glProgramUniform4f(GLuint(p), 5, 0.4f, 0, 0, 1);
     glEnable(GL_BLEND), glBlendFunci(0, GL_ONE, GL_ONE), glBlendFunci(1, GL_ONE, GL_ZERO), glDrawArrays(GL_TRIANGLES, 0, 3), glDisable(GL_BLEND);
     look("added", 5, 5), look("put", 5, 5, GL_COLOR_ATTACHMENT1);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, 0, 0), glDrawBuffers(1, both);

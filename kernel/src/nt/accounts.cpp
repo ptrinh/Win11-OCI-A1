@@ -10,6 +10,7 @@
 #include <functional>
 #include <thread>
 
+#include "../ke.hpp"
 #include "../log.hpp"
 #include "../registry.hpp"
 #include "../syscall.hpp"
@@ -114,6 +115,7 @@ void accounts_event(const std::u16string& name) {
     PN_INFO("[accounts] made");
     std::thread([] {
         ::usleep(700'000);  // whatever it still has to write
+        if (process().cell) process().cell->exit_status = 0;  // meant to: it is not said to be gone without a word
         ::_exit(0);
     }).detach();
 }

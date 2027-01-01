@@ -146,6 +146,9 @@ static bool start_as(const std::wstring &type, const wchar_t *file) {
     return ShellExecuteExW(&info);
 }
 
+// A path has one letter before the colon.
+static bool is_link(const wchar_t *what) { return wcscspn(what, L":\\/") > 1 && what[wcscspn(what, L":\\/")] == L':'; }
+
 // The same for a link: starts the program that has registered for its scheme. ShellExecute with a type would load the page itself first.
 static bool start_link(const wchar_t *link) {
     const std::wstring scheme(link, wcscspn(link, L":"));
@@ -173,7 +176,7 @@ int open(const wchar_t *what) {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     std::wstring program, before;
     const bool address = StrStrIW(what, L"http://") == what || StrStrIW(what, L"https://") == what;
-    const bool link = address || (wcscspn(what, L":\\/") > 1 && what[wcscspn(what, L":\\/")] == L':');
+    const bool link = address || is_link(what);
     if (link) {
         if (start_link(what)) {
             CoUninitialize();
@@ -239,6 +242,16 @@ static std::vector<Choice> choices(const wchar_t *file) {
 
 // This user's programs for the type from now on, also instead of one that an installer registered.
 static void always(const wchar_t *file, const Choice &c) {
+    if (is_link(file)) {  // pages in the web
+        const std::wstring command = c.program.empty() ? quoted(self().c_str()) + L" android open \"%1\"" : quoted(c.program.c_str()) + L" \"%1\"";
+        for (const wchar_t *scheme : {L"http", L"https"}) {
+            RegSetKeyValueW(HKEY_CURRENT_USER, (std::wstring(L"Software\\Classes\\") + scheme + L"\\shell\\open\\command").c_str(), nullptr, REG_SZ, command.c_str(),
+                            static_cast<DWORD>((command.size() + 1) * 2));
+            SHDeleteKeyW(HKEY_CURRENT_USER, (std::wstring(L"Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\") + scheme + L"\\UserChoice").c_str());
+        }
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+        return;
+    }
     const wchar_t *ext = PathFindExtensionW(file);
     const std::wstring id = std::wstring(L"PocketNT") + ext, classes = L"Software\\Classes\\";
     const std::wstring command = c.program.empty() ? quoted(self().c_str()) + L" android open \"%1\"" : quoted(c.program.c_str()) + L" " + c.before + L"\"%1\"";
@@ -273,25 +286,39 @@ static std::wstring browse(const wchar_t *types, const wchar_t *folder) {
     return ask && ask(&o) ? path : L"";
 }
 
-int open_with(const wchar_t *file) {
-    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-    SetProcessDPIAware();
-    // The task dialog is in the newer common controls only, which shell32's manifest asks for.
-    wchar_t shell[MAX_PATH];
-    GetSystemDirectoryW(shell, MAX_PATH);
-    lstrcatW(shell, L"\\shell32.dll");
-    ACTCTXW with{};
-    with.cbSize = sizeof with;
-    with.dwFlags = ACTCTX_FLAG_RESOURCE_NAME_VALID;
-    with.lpSource = shell;
-    with.lpResourceName = MAKEINTRESOURCEW(124);
-    ULONG_PTR cookie = 0;
-    HANDLE context = CreateActCtxW(&with);
-    if (context != INVALID_HANDLE_VALUE) ActivateActCtx(context, &cookie);
-    HMODULE controls = LoadLibraryW(L"comctl32.dll");
-    using Dialog = HRESULT(WINAPI *)(const TASKDIALOGCONFIG *, int *, int *, BOOL *);
-    auto dialog = controls ? reinterpret_cast<Dialog>(reinterpret_cast<void *>(GetProcAddress(controls, "TaskDialogIndirect"))) : nullptr;
+namespace {
 
+// The task dialog is in the newer common controls only, which shell32's manifest asks for.
+struct Dialogs {
+    using Show = HRESULT(WINAPI *)(const TASKDIALOGCONFIG *, int *, int *, BOOL *);
+    Show show = nullptr;
+    ULONG_PTR cookie = 0;
+    Dialogs() {
+        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        SetProcessDPIAware();
+        wchar_t shell[MAX_PATH];
+        GetSystemDirectoryW(shell, MAX_PATH);
+        lstrcatW(shell, L"\\shell32.dll");
+        ACTCTXW with{};
+        with.cbSize = sizeof with;
+        with.dwFlags = ACTCTX_FLAG_RESOURCE_NAME_VALID;
+        with.lpSource = shell;
+        with.lpResourceName = MAKEINTRESOURCEW(124);
+        HANDLE context = CreateActCtxW(&with);
+        if (context != INVALID_HANDLE_VALUE) ActivateActCtx(context, &cookie);
+        if (HMODULE controls = LoadLibraryW(L"comctl32.dll"))
+            show = reinterpret_cast<Show>(reinterpret_cast<void *>(GetProcAddress(controls, "TaskDialogIndirect")));
+    }
+    ~Dialogs() {
+        if (cookie) DeactivateActCtx(0, cookie);
+        CoUninitialize();
+    }
+};
+
+enum class Then { Open, Remember };  // what is done with the answer; Open: the user says whether to remember it, too
+
+// Asks which program is for the file, its type (".txt") or links ("https://"). False: none was chosen.
+bool ask_program(const Dialogs &dialogs, HWND owner, const wchar_t *file, const wchar_t *title, Then then, bool &opened) {
     std::vector<Choice> all = choices(file);
     std::vector<TASKDIALOG_BUTTON> radio;
     for (size_t i = 0; i < all.size(); i++) radio.push_back({static_cast<int>(100 + i), all[i].name.c_str()});
@@ -299,32 +326,154 @@ int open_with(const wchar_t *file) {
     wchar_t keep[1100];  // wsprintfW writes 1024 at most
     const wchar_t *ext = PathFindExtensionW(file);
     wsprintfW(keep, text_of(Text::Always), ext);
-    const wchar_t *name = PathFindFileNameW(file);
     TASKDIALOGCONFIG d{};
     d.cbSize = sizeof d;
+    d.hwndParent = owner;
     d.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | (right_to_left() ? TDF_RTL_LAYOUT : 0);
     d.dwCommonButtons = TDCBF_OK_BUTTON | TDCBF_CANCEL_BUTTON;
-    d.pszWindowTitle = name;
+    d.pszWindowTitle = title;
     d.pszMainInstruction = text_of(Text::Ask);
     d.pRadioButtons = radio.data();
     d.cRadioButtons = static_cast<UINT>(radio.size());
-    d.pszVerificationText = *ext ? keep : nullptr;
+    d.pszVerificationText = then == Then::Open && *ext ? keep : nullptr;
     int button = 0, chosen = 0;
     BOOL ever = FALSE;
-    int result = 1;
-    if (dialog && SUCCEEDED(dialog(&d, &button, &chosen, &ever)) && button == IDOK) {
-        Choice c;
-        if (chosen == 99) c.program = browse(L"*.exe\0*.exe\0", L"%ProgramFiles%");
-        else if (chosen >= 100) c = all[static_cast<size_t>(chosen - 100)];
-        if (chosen != 99 || !c.program.empty()) {
-            if (ever) always(file, c);
-            result = c.program.empty() ? !ui::to_android(L"open", file) : !start(c.program, c.before + quoted(file), file);
-        }
-    }
-    if (cookie) DeactivateActCtx(0, cookie);
-    CoUninitialize();
-    return result;
+    if (!dialogs.show || FAILED(dialogs.show(&d, &button, &chosen, &ever)) || button != IDOK) return false;
+    Choice c;
+    if (chosen == 99) c.program = browse(L"*.exe\0*.exe\0", L"%ProgramFiles%");
+    else if (chosen >= 100) c = all[static_cast<size_t>(chosen - 100)];
+    if (chosen == 99 && c.program.empty()) return false;
+    if (ever || then != Then::Open) always(file, c);
+    if (then != Then::Remember) opened = c.program.empty() ? ui::to_android(L"open", file) : start(c.program, c.before + quoted(file), is_link(file) ? L"" : file);
+    return true;
 }
+
+int ask_about(const wchar_t *file, HWND owner, Then then) {
+    Dialogs dialogs;
+    bool opened = false;
+    return ask_program(dialogs, owner, file, is_link(file) ? file : PathFindFileNameW(file), then, opened) && (opened || then == Then::Remember) ? 0 : 1;
+}
+
+// What shell32 calls for a file that no program is registered for, and for "Open with" in a program's own menu: Windows' OpenWith.exe is
+// made of XAML and ends at once. The registry names our class instead (kernel/src/registry.cpp).
+const GUID kOpenWith = {0xB6EFE5F2, 0x05F9, 0x4B51, {0x95, 0x62, 0xD3, 0x92, 0xEF, 0x98, 0x46, 0x71}};
+const GUID kIOpenWithLauncher = {0x6A283FE2, 0xECFA, 0x4599, {0x91, 0xC4, 0xE8, 0x09, 0x57, 0x13, 0x7B, 0x26}};
+HANDLE g_asked;
+long g_asking;
+
+struct Question {
+    std::wstring file;
+    HWND owner;
+    Then then;
+};
+DWORD WINAPI question(void *p) {
+    Question *q = static_cast<Question *>(p);
+    ask_about(q->file.c_str(), q->owner, q->then);
+    delete q;
+    if (!InterlockedDecrement(&g_asking)) SetEvent(g_asked);
+    return 0;
+}
+
+// Lives as long as the process: one object is both the factory and the launcher.
+struct Launcher final : IUnknown {
+    struct Factory final : IClassFactory {
+        HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void **out) override {
+            const bool ok = IsEqualIID(iid, IID_IUnknown) || IsEqualIID(iid, IID_IClassFactory);
+            *out = ok ? this : nullptr;
+            return ok ? S_OK : E_NOINTERFACE;
+        }
+        ULONG STDMETHODCALLTYPE AddRef() override { return 2; }
+        ULONG STDMETHODCALLTYPE Release() override { return 1; }
+        HRESULT STDMETHODCALLTYPE CreateInstance(IUnknown *outer, REFIID iid, void **out) override;
+        HRESULT STDMETHODCALLTYPE LockServer(BOOL) override { return S_OK; }
+    };
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void **out) override {
+        const bool ok = IsEqualIID(iid, IID_IUnknown) || IsEqualIID(iid, kIOpenWithLauncher);
+        *out = ok ? this : nullptr;
+        return ok ? S_OK : E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return 2; }
+    ULONG STDMETHODCALLTYPE Release() override { return 1; }
+    // The caller does not wait for the answer. flags: 4, only remember it; 8, a link.
+    virtual HRESULT STDMETHODCALLTYPE Launch(HWND owner, LPCWSTR file, UINT flags) {
+        if (!file || !*file) return E_INVALIDARG;
+        InterlockedIncrement(&g_asking);
+        Question *q = new Question{file, owner, flags & 4 ? Then::Remember : Then::Open};
+        HANDLE t = CreateThread(nullptr, 0, question, q, 0, nullptr);
+        if (!t) {
+            delete q;
+            InterlockedDecrement(&g_asking);
+            return E_OUTOFMEMORY;
+        }
+        CloseHandle(t);
+        return S_OK;
+    }
+} g_launcher;
+Launcher::Factory g_factory;
+HRESULT STDMETHODCALLTYPE Launcher::Factory::CreateInstance(IUnknown *outer, REFIID iid, void **out) {
+    *out = nullptr;
+    return outer ? CLASS_E_NOAGGREGATION : g_launcher.QueryInterface(iid, out);
+}
+
+int serve_open_with() {
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED | COINIT_DISABLE_OLE1DDE);
+    g_asked = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    DWORD id = 0;
+    const HRESULT hr = CoRegisterClassObject(kOpenWith, &g_factory, CLSCTX_LOCAL_SERVER, REGCLS_MULTIPLEUSE, &id);
+    // The next question may follow soon; nobody asks for a while: no process is kept for it.
+    if (SUCCEEDED(hr)) {
+        while (WaitForSingleObject(g_asked, 30000) == WAIT_OBJECT_0 || InterlockedCompareExchange(&g_asking, 0, 0)) {}
+        CoRevokeClassObject(id);
+    }
+    CoUninitialize();
+    return SUCCEEDED(hr) ? 0 : 1;
+}
+
+std::wstring type_name(const wchar_t *ext) {
+    wchar_t text[MAX_PATH] = L"";
+    DWORD n = MAX_PATH;
+    return AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_FRIENDLYDOCNAME, ext, nullptr, text, &n) == S_OK && wcsncmp(text, L"PocketNT.", 9) ? text : L"";
+}
+
+// "Default programs", which the Settings app has on Windows: first the type, then the program.
+int default_programs() {
+    Dialogs dialogs;
+    if (!dialogs.show) return 1;
+    wchar_t name[256] = L"", heading[256] = L"Default Programs";
+    DWORD n = sizeof name;
+    if (RegGetValueW(HKEY_CLASSES_ROOT, L"CLSID\\{17cd9488-1228-4b2f-88ce-4298e93e0966}", L"LocalizedString", RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND,
+                     nullptr, name, &n) == ERROR_SUCCESS && *name == L'@')
+        SHLoadIndirectString(name, heading, ARRAYSIZE(heading), nullptr);
+    static const wchar_t *const kTypes[] = {L"https://", L".htm", L".pdf", L".txt", L".jpg", L".png", L".gif", L".mp4", L".mkv", L".mp3", L".flac", L".zip"};
+    int last = 100;
+    for (;;) {
+        std::vector<std::wstring> names;
+        std::vector<TASKDIALOG_BUTTON> radio;
+        for (const wchar_t *type : kTypes) {
+            const std::wstring kind = *type == L'.' ? type_name(type) : L"";
+            names.push_back(kind.empty() ? type : std::wstring(type) + L"  -  " + kind);
+        }
+        for (size_t i = 0; i < names.size(); i++) radio.push_back({static_cast<int>(100 + i), names[i].c_str()});
+        TASKDIALOGCONFIG d{};
+        d.cbSize = sizeof d;
+        d.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | (right_to_left() ? TDF_RTL_LAYOUT : 0);
+        d.dwCommonButtons = TDCBF_OK_BUTTON | TDCBF_CLOSE_BUTTON;
+        d.pszWindowTitle = heading;
+        d.pszMainInstruction = heading;
+        d.pRadioButtons = radio.data();
+        d.cRadioButtons = static_cast<UINT>(radio.size());
+        d.nDefaultRadioButton = last;
+        int button = 0;
+        if (FAILED(dialogs.show(&d, &button, &last, nullptr)) || button != IDOK) return 0;
+        bool opened = false;
+        const size_t i = static_cast<size_t>(std::max(last, 100) - 100);
+        ask_program(dialogs, nullptr, kTypes[i], names[i].c_str(), Then::Remember, opened);
+    }
+}
+
+}  // namespace
+
+int open_with(const wchar_t *file) { return !lstrcmpiW(file, L"-Embedding") ? serve_open_with() : ask_about(file, nullptr, Then::Open); }
 
 // ---- Settings ----
 
@@ -338,6 +487,7 @@ int settings(const wchar_t *uri) {
     static const struct { const wchar_t *page, *file, *args; } kPages[] = {
         {L"display", L"", nullptr}, {L"screenrotation", L"", nullptr}, {L"nightlight", L"", nullptr},
         {L"personalization", nullptr, nullptr}, {L"themes", nullptr, nullptr},  // the picture of the desktop
+        {L"defaultapps", nullptr, L""},
         {L"appsfeatures", L"control.exe", L"appwiz.cpl"}, {L"optionalfeatures", L"control.exe", L"appwiz.cpl"},
         {L"network", L"control.exe", L"ncpa.cpl"}, {L"sound", L"control.exe", L"mmsys.cpl"}, {L"apps-volume", L"control.exe", L"mmsys.cpl"},
         {L"dateandtime", L"control.exe", L"timedate.cpl"}, {L"region", L"control.exe", L"intl.cpl"},
@@ -354,6 +504,10 @@ int settings(const wchar_t *uri) {
             args = p.args;
             break;
         }
+    if (!file && args) {
+        CoUninitialize();
+        return default_programs();
+    }
     if (!file) {
         SetProcessDPIAware();
         std::wstring path = browse(L"*.jpg *.png *.bmp\0*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff\0", L"%SystemRoot%\\Web\\Wallpaper");

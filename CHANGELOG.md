@@ -1,5 +1,65 @@
 # Changelog
 
+## 0.6.2
+
+**Programs that closed by themselves, or did not start**
+
+- **Chrome** no longer ends with an access violation in `advapi32.dll` some time after its start ([#1199](https://github.com/everettjf/PocketNT/issues/1199)).
+- **Huawei phones**: 32-bit programs start, and Edge and Chrome no longer close after some seconds. We have no such phone: this was tested by making a Pixel behave like one ([#1182](https://github.com/everettjf/PocketNT/issues/1182), [#1177](https://github.com/everettjf/PocketNT/issues/1177), [#1195](https://github.com/everettjf/PocketNT/issues/1195), [#991](https://github.com/everettjf/PocketNT/issues/991)).
+- **Music programs** and others that use Windows' media controls get them; the call failed before ([#1187](https://github.com/everettjf/PocketNT/issues/1187), [#1123](https://github.com/everettjf/PocketNT/issues/1123)).
+- **Open with** works in every program, and lists the apps of Android, too. *Default programs* in the Settings app's place says what opens web pages, pictures, music and other files ([#1168](https://github.com/everettjf/PocketNT/issues/1168), [#1191](https://github.com/everettjf/PocketNT/issues/1191), [#1192](https://github.com/everettjf/PocketNT/issues/1192), [#482](https://github.com/everettjf/PocketNT/issues/482)).
+- **32-bit programs whose files are changed in memory while they run**, such as WeCom with documents. By gggame2, [#1099](https://github.com/everettjf/PocketNT/pull/1099).
+- **Programs drawn with wgpu** start: Direct3D 12 says how fast its timestamps count. By ptrinh, [#1239](https://github.com/everettjf/PocketNT/pull/1239).
+- **A VPN that connects while Windows runs** has a name server, as the phone's other networks do; on mobile data, programs found no addresses ([#1267](https://github.com/everettjf/PocketNT/issues/1267)).
+- **Calls between programs that are canceled** leave no threads behind, and the next ones are made; Citrix Workspace collected a hundred such threads. By sinyuryuu, [#1232](https://github.com/everettjf/PocketNT/pull/1232).
+
+**Video, graphics and sound**
+
+- **Video is decoded by the phone's hardware** in programs that use Windows' own decoders, x86, x64 and ARM64: H.264 video, and AAC sound. By 2590648904, [#1100](https://github.com/everettjf/PocketNT/pull/1100) ([#1208](https://github.com/everettjf/PocketNT/issues/1208)).
+- **Games see up to 4 GB of graphics memory** on phones that have it. By Suxto, [#1164](https://github.com/everettjf/PocketNT/pull/1164).
+- **Live wallpapers** show their picture behind the desktop's icons. By bread390831-dot, [#1225](https://github.com/everettjf/PocketNT/pull/1225).
+- **PrintWindow**, with which programs share or copy a window, gives its picture. By sinyuryuu, [#1241](https://github.com/everettjf/PocketNT/pull/1241).
+- **Sound** answers unknown flags and empty buffers as Windows does. By sinyuryuu, [#1146](https://github.com/everettjf/PocketNT/pull/1146).
+
+**Mouse, keyboard and touch**
+
+- **The mouse in games**: a captured mouse and trackpad turn the view, also on an external display, and the pointer's speed can be set. Games that read the keyboard with DirectInput get its keys. By SukaEc, [#1210](https://github.com/everettjf/PocketNT/pull/1210).
+- **The edges of a window** show the arrows that say they can be dragged, and so do the lines between the columns of a list. By sinyuryuu, [#1265](https://github.com/everettjf/PocketNT/pull/1265), [#1231](https://github.com/everettjf/PocketNT/pull/1231) ([#1217](https://github.com/everettjf/PocketNT/issues/1217)).
+- **The right mouse button** of some mice was taken for *Back* ([#1160](https://github.com/everettjf/PocketNT/issues/1160)), and the floating mouse button jumped when a second finger touched the screen ([#1163](https://github.com/everettjf/PocketNT/issues/1163)).
+- **One finger draws**: a new setting for drawing programs, with which two fingers scroll ([#1107](https://github.com/everettjf/PocketNT/issues/1107)).
+- **Popups, pointer messages and idle programs** behave as on Windows in more cases. By JamieJiami, [#1242](https://github.com/everettjf/PocketNT/pull/1242).
+- **A language that is installed with the keys of another** types with those keys. By ptrinh, [#1240](https://github.com/everettjf/PocketNT/pull/1240).
+
+**The desktop**
+
+- **The battery** is shown beside the clock ([#968](https://github.com/everettjf/PocketNT/issues/968)).
+- **Start** shows a program that was just installed the first time it is opened, too. By ptrinh, [#1262](https://github.com/everettjf/PocketNT/pull/1262).
+- **Hebrew, Persian, Urdu and other languages** that are written from the right have the taskbar, Start and the menus that way. By MosheL, [#1243](https://github.com/everettjf/PocketNT/pull/1243).
+- **Tray menus of programs written in Go** no longer grow. By ptrinh, [#1261](https://github.com/everettjf/PocketNT/pull/1261).
+
+**For developers**
+
+- **Debuggers** can start a program or attach to one, stop at breakpoints, and see its threads and modules. Other threads still run while one is stopped. By unreliablecode, [#1212](https://github.com/everettjf/PocketNT/pull/1212).
+- **Job objects** tell a program the limits it runs under, **mandatory labels** are kept, and there is a **page file** also where the Linux below has no swap. By ptrinh, [#1238](https://github.com/everettjf/PocketNT/pull/1238), and sinyuryuu, [#1228](https://github.com/everettjf/PocketNT/pull/1228), [#1227](https://github.com/everettjf/PocketNT/pull/1227).
+- **Calls that newer Windows apps make** are answered. By vthonte, [#1252](https://github.com/everettjf/PocketNT/pull/1252), [#1253](https://github.com/everettjf/PocketNT/pull/1253), [#1254](https://github.com/everettjf/PocketNT/pull/1254).
+
+**Setup**
+
+- **An .iso file** is taken where an .esd is expected, if it has the same build of Windows. By gaochenhao131208, [#1167](https://github.com/everettjf/PocketNT/pull/1167).
+- **Drivers of programs** are added also right after Windows has started. By sinyuryuu, [#1194](https://github.com/everettjf/PocketNT/pull/1194).
+
+**Linux and Mac (Beta)**
+
+- **The button with the three lines** in the taskbar opens its menu ([#1042](https://github.com/everettjf/PocketNT/issues/1042)).
+- **Linux**: the log says which GPU is used, or why none is, and a driver that needs the older way gets it ([#1223](https://github.com/everettjf/PocketNT/issues/1223)).
+- **Mac**: a program that draws starts without a wait of ten seconds after a macOS update, and no longer stays without the GPU. By sinyuryuu, [#1214](https://github.com/everettjf/PocketNT/pull/1214), [#1260](https://github.com/everettjf/PocketNT/pull/1260).
+
+## 0.6.1
+
+- **Programs with two or more windows that draw on the GPU**, such as Roblox Studio, no longer use up the phone's memory. Since 0.5.7, each of their frames had new pictures made for the display, and the old ones were not given back: about 2 GB in 5 seconds on a Pixel. Android then ended PocketNT, and all of Windows with it ([#1159](https://github.com/everettjf/PocketNT/issues/1159)).
+- **x64 and 32-bit programs that fail at every start** get well by themselves when the cause is a damaged file among those that Windows keeps of their translation, as can be left when Android ends the app. Such a file was used again each time; now it is thrown away after the first failure, and the program is translated anew. Seen with Steam.
+- **On a Mac**, PocketNT may have as many files open as it needs. Started from the Finder it could have 256, and large programs such as Steam stopped the whole machine ([#1174](https://github.com/everettjf/PocketNT/issues/1174)).
+
 ## 0.6.0
 
 **Graphics**

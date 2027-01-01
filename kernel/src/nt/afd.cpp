@@ -586,6 +586,7 @@ NTSTATUS receive(const Io& io, Receive rx, bool may_wait) {
         if (rx.control_len) m.msg_control = control, m.msg_controllen = sizeof control;
         ssize_t n;
         bool refused;
+        for (const auto& b : rx.b.v) about_to_write(reinterpret_cast<u64>(b.iov_base), b.iov_len);
         do {
             if (ep->came_back) n = -1, errno = std::exchange(ep->came_back, 0);
             else n = ::recvmsg(ep->fd, &m, MSG_DONTWAIT | (rx.flags & TDI_PEEK ? MSG_PEEK : 0) | (oob ? MSG_OOB : 0));

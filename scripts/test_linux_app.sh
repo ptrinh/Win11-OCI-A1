@@ -102,6 +102,12 @@ restart() {  # from Start: the window stays, with a new session
     for ((i = 0; i < 300 * slow; i++)); do [ "$(grep -c '^< h 1' "$work/out")" = 2 ] && break; sleep 0.1; done
     notepad && tell quit && ends 20
 }
+menu() {  # the button with the three lines in the taskbar opens one of the window's own, and its last row ends Windows
+    start && until_line '^< s taskbar [1-9]' 30 && rest 1 && tell size 1280 800 && rest 4 || return
+    local at; at=$(grep '^< s taskbar [1-9]' "$work/out" | tail -1 | cut -d' ' -f4)
+    tell click $((at * 1280 / 1000)) 780 && until_line '^< s menu' && rest 0.5 && tell "window $work/menu.png" && until_line '^window ok' &&
+        tell choose 4 && until_line '^menu 4$' && ends 20
+}
 opens() {  # a file of Linux, and a second one while it runs
     printf '@echo opened> C:\\opened.txt\r\n' >"$work/a b.cmd"; printf '@echo twice> C:\\twice.txt\r\n' >"$work/two.cmd"
     rm -f "$dir"/rootfs/{opened,twice}.txt
@@ -131,7 +137,7 @@ updates() {  # one that is newer is told of, once a day; the same version and an
     "$dir/pocketnt-desktop" --updates >/dev/null; unset POCKETNT_PRETEND_LATEST
 }
 
-[ $# -gt 0 ] || set -- explorer explorer explorer typing asks clipboard size restart opens updates killed
+[ $# -gt 0 ] || set -- explorer explorer explorer typing asks clipboard size restart menu opens updates killed
 for t; do
     from=$SECONDS
     if $t; then echo "ok   $t ($((SECONDS - from)) s)"; ((passed++)); else
