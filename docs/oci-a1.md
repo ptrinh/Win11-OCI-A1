@@ -1,0 +1,197 @@
+# Measurements on an Oracle Cloud Ampere A1
+
+What the defaults of the `a1` profile rest on. Everything here was measured on one VM on 2027-01-01:
+
+- Oracle Cloud "Always Free" VM.Standard.A1.Flex, 4 Neoverse-N1 cores, 24 GB, no KVM, no GPU;
+  Ubuntu, kernel 7.0.0-1020-oracle, 4 KB pages, `kernel.yama.ptrace_scope` 1, Docker 29.10.
+- The container: `--cpus 2 --cpu-shares 16 --memory 4g` (6g for the first runs), Docker's default
+  seccomp profile, no privileges, no devices, a named volume.
+- Upstream release 0.5.7 unless it says otherwise; Windows 11 Pro 26H2, build 26300.10251, English.
+- **The VM was busy with other work all the time** (load average 4 to 26 on 4 cores; other containers
+  were started and stopped by other tests). Figures are each container's own, from its cgroup
+  (`memory.stat`, `cpu.stat`), one run of each unless a range is given. Treat differences under about
+  10 % as noise.
+
+The tool is `docker/measure.py` (in the image as `/opt/a1/measure.py`): `snapshot` lists processes,
+anonymous memory and disk; `idle`, `quiet`, `drag` and `wheel` connect a VNC viewer of their own that
+counts the updates and bytes it is sent while the container's processor time is read. "Frames" are
+updates that reached that viewer. Processor time is in per cent of one core.
+
+## Installation
+
+| | |
+| --- | --- |
+| Download of Windows from Microsoft (6.44 GB, checked against its SHA-256 by upstream's `setup.sh`) | about 1 minute |
+| Whole installation with Edge | about 5 minutes |
+| Disk while installing | about 14 GB |
+| Disk afterwards | 7.6 GB: `Windows` 5.9 GB, `Program Files (x86)` (Edge) 1.1 GB |
+| What the image itself is | 1.27 GB unpacked, with no file of Windows |
+
+## The display: upstream's window in an X server, or the kernel's screen served directly
+
+Upstream's Linux release shows Windows in `pocketnt-desktop`, an SDL window. On a server that means an
+X server that is also a VNC server (Xvnc), a window manager, and that window, which draws the whole
+screen again with SDL's software renderer for every change. `docker/vnc_host.py` speaks the protocol
+between the kernel and its display itself (a shared picture, rectangles that changed, input lines) and
+is a VNC server at once: what changed is compressed straight from the kernel's picture.
+
+1280x800, a File Explorer window dragged for 10 s, then 4000 lines scrolled in Notepad with the wheel:
+
+| | `upstream` profile: `pocketnt-desktop` in Xvnc, 60 Hz | `x11` viewer with the other `a1` settings | `a1` profile: `vnc_host.py`, 30 Hz | `vnc_host.py`, 60 Hz |
+| --- | --- | --- | --- | --- |
+| Desktop alone: processes | 21 | | 17 | 17 |
+| Desktop alone: anonymous memory | 165 MB | | 120 MB | 120 MB |
+| Desktop alone: processor | 0.6 % | 0.6 % | 0.3 % | 0.3 % |
+| Dragging: frames a second | 43 | 49 | 30 (the limit) | 35 |
+| Dragging: processor | 155 % | 177 % | 60 to 66 % | 91 % |
+| of it the display | `pocketnt-desktop` 87 %, Xvnc 56 % | | `vnc_host.py` 48 to 55 % | |
+| of it the kernel | 8 % | | 10 % | |
+| Scrolling: frames a second | 25 | 22 | 14 to 30 | 33 |
+| Scrolling: processor | 113 % | 108 % | 21 to 38 % | 41 % |
+| Explorer and Notepad open: anonymous memory | 233 MB | 234 MB | 191 to 198 MB | 190 MB |
+
+So the default is `A1_VIEWER=direct` at `A1_FPS=30`: the same work for about a third of the processor
+time, 45 MB less memory and four processes fewer. 60 Hz gave five more frames a second while dragging
+for half as much processor time again; it is a setting. The frame rates of the two viewers are not the
+same thing (Xvnc sent more, smaller updates), and the scroll test's rate depends on how fast the test's
+wheel events arrive, which the busy VM changed from run to run.
+
+With the pointer moved over the desktop with the button held (a selection rectangle, a few hundred
+pixels changing) the `x11` viewer took 161 % of a core, 145 % of it `pocketnt-desktop`: its cost does
+not depend on how much changed.
+
+`x11` only: `pocketnt-desktop` hung at its start three times in about twenty starts, with one thread,
+its window made but not shown and no kernel process. Each time a console command (`reg.exe`) had ended
+just before. It did not happen under `strace` or with three other window managers, and the cause was
+not found. The entrypoint now lets such a command's processes end first and starts the window again
+when no kernel appears within 45 s.
+
+## Settings that were tried
+
+| Setting | Measured | Default |
+| --- | --- | --- |
+| `A1_VNC_ZLIB` 1 / `rle` / 6, dragging | 66 % / 70 % / 83 % of a core, 2.4 / 5.0 / 1.9 MB a second | 1. `rle` (run lengths and Huffman only) did **not** help: twice the bytes for the same processor time |
+| `A1_WALLPAPER` `none` / `keep`, dragging | 2.4 / 5.1 MB a second, 59 / 66 % | `none` |
+| `A1_RENDERER` `warp` / `lavapipe`, GDI programs (Explorer, Notepad) | 60 / 63 % dragging, 23 / 29 % scrolling | `warp`: **no difference** beyond noise |
+| `A1_RENDERER` `warp` / `lavapipe`, Edge scrolling a long page | 18.8 / 15.9 frames a second, 66 / 65 % | `warp`: no difference here either. `A1_RENDER_THREADS` was therefore not explored |
+| `A1_IDLE_HIDE` 1 / 0, idle desktop, no viewer | 0.3 / 0.4 % | 1, but **no gain was shown**: an idle desktop composes nothing anyway, and with a console printing without end the kernel took 89 % either way (that run may have had a viewer connected). It is kept because it costs nothing |
+| `A1_SERVICES_OFF=netprofm,WinHttpAutoProxySvc,Dhcp,winmgmt,EventSystem` | 15 processes for 18, 120 MB for 137 MB (the comparison had `tasklist` running, which starts WMI), and `tasklist /svc` printed nothing any more | none. Upstream already starts only what is needed: see below |
+| Screen 1710x892 at 100 % / 3420x1784 at 200 %, dragging | 28.5 / 19.6 frames a second, 80 / 96 % | `A1_SCALE=auto`: a viewer on a HiDPI display gets half of what it asks for and scales it up |
+
+The 200 % run was also sent uncompressed (290 MB a second) because rectangles wider than 2048 pixels
+fell out of the Tight encoding; they are split now, and that run was not repeated.
+
+**Services.** On a desktop that has just started, with nothing opened, `tasklist /svc` shows: KeyIso
+(in lsass), DcomLaunch, LSM, Power, RpcEptMapper, RpcSs, Dnscache, CoreMessagingRegistrar, Appinfo,
+ProfSvc, StateRepository, Dhcp, EventSystem, netprofm, nsi, and winmgmt (started by `tasklist`
+itself). Upstream's kernel sets most Windows services to start on demand and never starts
+NetSetupSvc, WSearch, DoSvc, WaaSMedicSvc and DPS. There is no Defender, no Windows Update, no
+indexing, no telemetry service and no scheduled task running, which is what trimming scripts for a
+real Windows (such as [nano11-trim](https://github.com/ptrinh/nano11-trim)) spend their effort on;
+nothing of that list applies here. The whole of Windows at an idle desktop is 12 to 14 processes and
+0.12 GB.
+
+**Memory limit.** Anonymous memory: bare desktop 0.12 GB; Explorer and Notepad 0.19 GB; Edge with one
+page, Command Prompt, PowerShell, Task Manager and Registry Editor together 0.44 to 0.46 GB. The cgroup
+was charged 1 to 3 GB at those moments, nearly all of it file cache, which the kernel gives back. 4 GB
+as the limit in the examples is therefore generous; smaller limits were not tried.
+
+**Windows sees the host**: 4 processors and 23.4 GB whatever the container's limits are.
+
+## Speed of programs
+
+7-Zip's benchmark (`7z b -mmt2 -md22`, total rating in MIPS), two runs back to back, in the container
+limited to 2 cores while the VM's load average was 15 to 26:
+
+| | run 1 | run 2 |
+| --- | --- | --- |
+| Linux, native (Ubuntu's 7-Zip 23.01) | 6483 | 7993 |
+| ARM64 build for Windows (24.09) on the kernel layer | 8297 | 10481 |
+| x64 build for Windows (24.09) through Prism | 4825 | 8142 |
+
+ARM64 code runs directly on the processor, and these runs show no cost against Linux (the two are
+different versions of 7-Zip, and the spread between runs is larger than the difference). x64 code
+through Microsoft's translator ran at 58 to 88 % of the ARM64 build's rating over four pairs of runs.
+For firmer numbers the VM would have to be idle.
+
+Starting things, first time after the container's start: `cmd /c ver` 0.44 s (0.05 s the second time),
+PowerShell 5.1 to its first output 18.6 s, its window 20 to 40 s, Edge with a page about a minute,
+the 7-Zip MSI 28 s.
+
+## Several machines
+
+Each machine is a container; `scripts/a1-machines.sh` gives each a Docker volume that is an overlay on
+the volume in which Windows was installed once. Three test machines beside the one in use, all idle at
+their desktops:
+
+| Each machine | |
+| --- | --- |
+| Anonymous memory, idle desktop | 117 to 120 MB |
+| Kernel memory (page tables, stacks) | 18 to 25 MB |
+| Anonymous memory with Explorer and Notepad open | 169 to 180 MB |
+| The machine that a person was using at the time | 209 MB |
+| Processor, idle | 0.17 to 0.35 % of a core |
+| Disk it wrote at its first start | 293 MB (the catalog database `catroot2`, registry hives, the user's folder) |
+| Disk after an hour of tests with Edge | 1.2 GB |
+| Disk of the base, once for all machines | 7.6 GB |
+
+Starting the second, third and fourth machine did not change the first one's anonymous memory, and
+dragging a window in one machine while three others idled gave the figures of a machine alone (29.7
+frames a second, 66 % of a core). File cache charged to a container was between 20 and 800 MB and says
+little: a page of a shared file is charged to whichever container read it first. That the machines'
+unchanged files are in the page cache once is how overlayfs works (they are the same files of the
+lower layer); it was not separated by measurement.
+
+Four idle machines are therefore about 0.6 GB that nothing else can use. What limits the number of
+machines on an A1 is the four cores when people work at once, not memory.
+
+*Identity.* Checked on three machines: each had a `MachineGuid` and a serial number of drive `C:` of
+its own after its first start. `hostname` answered `PocketNT` in all of them.
+
+*Why an overlay and not hard links*, which the script for macOS in iDroid-OCI-A1 uses: there the
+kernel refuses writes outside the user's data, here a Windows program may open any file of drive `C:`
+and write into it, which through a hard link would change it in every machine. (That is from how the
+kernel layer works, as administrator over the whole drive; it was not put to a test.)
+
+### KSM and compressed swap on the host
+
+`A1_KSM=1` (the `a1` default) makes every process of the container allow the host to merge its
+identical pages (`prctl(PR_SET_MEMORY_MERGE)` before anything else starts; the call succeeded in the
+unprivileged container). It changes nothing until the host runs KSM. `scripts/a1-host-memory.sh`
+switches KSM and zram on the host and puts an idle container away (`park`).
+
+**Not measured for these machines.** While this work was done another test on the same VM was
+switching the host's zram and KSM on and off for its own containers, and the measurement here was held
+back so that the two would not disturb each other. What can be said without it: a machine's anonymous
+memory is 0.12 to 0.2 GB, so four machines have about 0.6 GB that KSM could look at and zram could put
+away. In iDroid-OCI-A1, where the script comes from, two macOS machines had 5.5 GB, KSM saved a third
+of it at 6 % of a core for `ksmd`, and a parked machine came back half a second slower on its first
+action. Here the whole possible saving is of the order of what `ksmd` costs, so for a handful of
+machines on an A1 neither is needed; they are there for hosts with many machines, and `A1_KSM=1` costs
+nothing while the host's KSM is off.
+
+## Upstream 0.6.0, and the build from source
+
+The same checks on one test machine (an overlay machine on the Windows that 0.5.7 had installed; each
+image's first start ran upstream's `setup.sh --update`), one after the other:
+
+| | 0.5.7, upstream's release | 0.6.0, upstream's release | 0.6.0, built from source here |
+| --- | --- | --- | --- |
+| Idle desktop: processes, anonymous memory, processor | 15, 124 MB, 0.4 % | 15, 122 MB, 0.4 % | 15, 123 MB, 0.3 % |
+| Explorer dragged | 29.4 frames a second, 70 % | 29.9, 59 % | 29.9, 66 % |
+| A viewer asks for 2600x1400, then 1500x900 | 1300x700, 1500x900 | the same | the same |
+| Edge with a page: anonymous memory | 364 MB | 387 MB | 348 MB |
+| 7-Zip MSI removed, installed again | 3.8 s, 2.7 s | 4.4 s, 2.6 s | 3.5 s, 2.2 s |
+| 7-Zip benchmark, ARM64 / x64 through Prism (MIPS) | 9456 / 6585 | 9615 / not recorded | 10691 / 7570 |
+| Start menu, typing in Notepad, Edge's page (looked at in screenshots) | | not looked at | yes |
+
+No difference beyond the noise of this VM. The protocol between the kernel and its display did not
+change between the two versions (`kernel/src/win32k/host.cpp` gained three lines, none of them in it).
+
+## What was not measured
+
+- A VM with nothing else running, and repeated runs.
+- Sound, and anything that needs a GPU.
+- More than one viewer on one machine at a time while measuring; Guacamole was used by hand, not timed.
+- Memory limits under 4 GB, and more than four machines.
+- Upstream's own test list (`scripts/test_app.sh`) was not run; it is written for a phone.

@@ -8,8 +8,8 @@ Linux processes on a user-mode NT kernel, so no KVM is needed and ARM64 code run
 cores. That kernel is not ours: see [Based on](#based-on). This repository adds what a rented server
 needs around it:
 
-- a **Docker image** (`ghcr.io/ptrinh/win11-oci-a1`, linux/arm64) that holds the kernel's unchanged
-  Linux release and **no file of Windows**;
+- a **Docker image** (`ghcr.io/ptrinh/win11-oci-a1`, linux/arm64 and linux/amd64) that holds the kernel
+  layer, built from the unchanged source kept here, and **no file of Windows**;
 - a **display for a machine without one**: `docker/vnc_host.py` is the kernel's screen and a VNC server
   in one process, with noVNC for browsers. It replaces an X server plus upstream's window and costs a
   third of the processor time when a window is dragged;
@@ -44,8 +44,8 @@ issues, not upstream's.
 
 ## What was seen working
 
-On an A1 (4 Neoverse-N1 cores, 24 GB, Ubuntu, kernel 7.0, Docker 29) on 2027-01-01, upstream release 0.5.7,
-Windows 11 Pro 26H2 (build 26300.10251), in a container limited to 2 cores, while the VM did other work:
+On an A1 (4 Neoverse-N1 cores, 24 GB, Ubuntu, kernel 7.0, Docker 29) on 2027-01-01, upstream release 0.5.7
+(the last rows again with 0.6.0), Windows 11 Pro 26H2 (build 26300.10251), in a container limited to 2 cores, while the VM did other work:
 
 | | |
 | --- | --- |
@@ -62,7 +62,9 @@ Windows 11 Pro 26H2 (build 26300.10251), in a container limited to 2 cores, whil
 | An ARM64 program (7-Zip's benchmark) against the same on Linux | the same speed, within the noise of a busy VM |
 | Browser (noVNC page and WebSocket), VNC viewer, Apache Guacamole (VNC) | works |
 | `docker stop` | Windows shuts down, 15 s |
-| Sound, a GPU, RDP, USB, printing | not there: see [Limits](#limits) |
+| The same with 0.6.0, from upstream's release and built from source here: desktop, Explorer, typing, Edge, MSI, 7-Zip, a viewer's resize | works, same memory and speed within noise |
+| Windows' own Remote Desktop server (`sc start TermService`) | does not start; nothing listens on 3389 |
+| Sound, a GPU, USB, printing | not there: see [Limits](#limits) |
 
 That is one run of each on one VM, not a test suite. What upstream tests is in
 [docs/programs.md](docs/programs.md).
@@ -122,7 +124,10 @@ The figures behind each choice are in [docs/oci-a1.md](docs/oci-a1.md).
 | `A1_WALLPAPER` | `none` | `keep` | `none`: a black desktop. A window dragged over the picture sends twice the bytes. |
 | `A1_IDLE_HIDE` | `1` | `0` | `direct`: Windows is told that its screen is hidden while no viewer is connected, and composes nothing. |
 | `A1_KSM` | `1` | unset | Lets the host merge this container's identical memory pages (only while the host runs KSM, see below). |
-| `A1_RESOLUTION` | `1280x800` | `1280x800` | The screen. A viewer that asks for another size gets it (Guacamole and noVNC with `resize=remote` do). |
+| `A1_RESOLUTION` | `1280x800` | `1280x800` | The screen until a viewer asks for another size (Guacamole and noVNC with `resize=remote` do). |
+| `A1_SCALE` | `auto` | `100` | `direct`: the size of text and icons in per cent, 100 to 300. `auto` is 100, and a viewer that asks for more than 2000 pixels of width (a HiDPI display asking for every device pixel) gets half each way and scales it up: 28 frames a second against 20 for the full size at 200 %. |
+| `A1_VIEWER_RESIZE` | `1` | `1` | `direct`: `0` keeps `A1_RESOLUTION` whatever a viewer asks for. |
+| `A1_MAX_PIXELS` | `2304000` | | `direct`: the most pixels a viewer's request may make the screen (1920x1200). Raise it together with `A1_SCALE=200` for a sharp HiDPI picture. |
 | `A1_VNC_ZLIB` | `1` | | `direct`: compression level 1 to 9, or `rle`. |
 | `A1_VNC_PASSWORD` | none | none | VNC asks for it. Without one, anybody who reaches the port is in. |
 | `A1_SERVICES_OFF` | none | none | Windows services that never start, by name (`POCKETNT_SERVICES`). |
@@ -182,8 +187,10 @@ it between people who must not learn about each other.
 
 - **No GPU.** Direct3D is computed on the processor. Desktop programs and a browser are usable; games
   and video are not what this is for.
-- **No sound** reaches the viewer, and there is **no RDP**: what runs is not Windows' kernel with its
-  Remote Desktop service but single programs on a user-mode kernel, whose screen this fork serves as VNC.
+- **No sound** reaches the viewer, and there is **no RDP**: what runs is not Windows' kernel but single
+  programs on a user-mode kernel, whose screen this repository serves as VNC. Windows' Remote Desktop
+  service is in the files and does not start.
+- Several viewers of one machine that ask for different screen sizes: the last request is the screen for all.
 - **One desktop for each container.** Two viewers of one machine see and steer the same screen.
 - Windows reports the **host's** 4 processors and 24 GB whatever the container's limits are.
 - `x11` viewer only: `pocketnt-desktop` was seen to hang at its start three times in about twenty,
@@ -208,17 +215,63 @@ it between people who must not learn about each other.
 
 Logs: `docker logs`, and `/data/state/pocketnt/kernel.log` in the volume.
 
+## On x64
+
+The image is also published for linux/amd64, where x64 and 32-bit programs run directly and no
+translator is involved. The entrypoint, the VNC host, the settings and the scripts are the same files
+and have nothing in them that depends on the processor; upstream's `setup.sh` fetches Windows 11 for
+x64 there. **Nothing in this repository was measured on x64**: every number is from the A1, and the
+defaults are the A1's. What the workflow checks for x64 without a copy of Windows: the image builds
+from source, holds no Windows file, the programs start and say their version, the VNC host loads, and
+the entrypoint stops where it should when no Windows is installed. Upstream tests its x64 build on
+GitHub's runners with Mesa's software driver; a GPU in a container is not something this image sets up.
+
 ## Building
 
-The image is built by GitHub Actions on an arm64 runner ([.github/workflows/docker.yml](.github/workflows/docker.yml))
-from upstream's published Linux archive, whose checksum is pinned in the [Dockerfile](Dockerfile); the
-workflow fails if a file of Windows is found in the image. Upstream's source is kept in this repository
-unchanged, and upstream's own workflows are switched off in the fork.
+GitHub Actions builds everything ([.github/workflows/docker.yml](.github/workflows/docker.yml)), for
+each processor on a runner of that processor, about 11 minutes in all:
+
+| Built from the source in this repository | With |
+| --- | --- |
+| `pocketnt`, `pntsetup` (the kernel and the installer) | CMake and the Android NDK, as static programs, the way upstream builds them |
+| `pntshell.exe` and the drivers that go into Windows (`pnt*.dll`) | zig, and llvm-mingw for the ARM64EC ones |
+| `pocketnt-desktop`, `pntgpu`, `pntvk` | `linux/build_desktop.sh`, in an Ubuntu 22.04 container |
+
+| Downloaded while building | From | Pinned |
+| --- | --- | --- |
+| SDL 3, Vulkan-Headers, `stb_truetype.h` | their GitHub repositories | SHA-256, in upstream's script |
+| llvm-mingw 20261215 | github.com/mstorsjo/llvm-mingw | SHA-256 |
+| zig 0.17.0 | PyPI (`ziglang`) | version |
+| Android NDK 29.0.14206865 | Google, through `sdkmanager` | version |
+| Ubuntu packages, the base image `ubuntu:24.04`, GitHub's actions | Ubuntu, Docker Hub, GitHub | by name or tag |
+
+Nothing of Microsoft's is downloaded while building, and the workflow fails if a Windows file is found
+in an image. Against upstream's published archive of 0.6.0 for ARM64, the archive built here has the
+same 35 files; 28 are identical byte for byte (among them `pntshell.exe`, 15 of the 18 drivers, `pntgpu`
+and `pntvk`), and 7 have the same or nearly the same size and other bytes (`pocketnt`, `pntsetup`,
+`pocketnt-desktop`, the three ARM64EC drivers and the checksum file made from them). Why those differ
+was not looked into; builds of this kind carry paths and times. It shows that the build is the same
+recipe, not that the two are the same program.
+
+A manual run of the workflow with *prebuilt* takes upstream's published archives instead, whose version
+and SHA-256 for each processor are pinned in the [Dockerfile](Dockerfile).
+
+### Keeping up with upstream
+
+1. Merge upstream's `main` into this repository's `main`. Only `README.md` is changed in both; keep this one.
+2. Upstream's workflows come back switched off as they were; check with `gh workflow list --all`.
+3. The push builds the image from the merged source. Try it on a test machine (`scripts/a1-machines.sh add`,
+   then what is under [What was seen working](#what-was-seen-working)) before a machine in use is moved to it:
+   `vnc_host.py` speaks the kernel's protocol for its display (`kernel/src/win32k/host.cpp`), which upstream may change.
+4. Set `POCKETNT_VERSION` and the two checksums in the `Dockerfile` to upstream's matching release, for the prebuilt way.
+
+A machine that starts on a newer image gets the new drivers written into its own layer by upstream's
+`setup.sh --update`, which the entrypoint runs when the versions differ.
 
 ## License
 
-[GPL-3.0](LICENSE), as upstream. The image carries upstream's release 0.5.7 as published, byte for
-byte, and upstream's source is kept here unchanged. What this repository adds, and so what is changed:
+[GPL-3.0](LICENSE), as upstream. Upstream's source is kept here unchanged, and the image is built
+from it. What this repository adds, and so what is changed:
 the files under `docker/`, `scripts/a1-*.sh`, the compose files, the `Dockerfile`, the workflow
 `docker.yml`, this README and `docs/oci-a1.md`, all under the same license; upstream's README was
 replaced by this one and its workflows are switched off here. `scripts/a1-host-memory.sh` comes from
