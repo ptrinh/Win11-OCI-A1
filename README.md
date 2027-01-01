@@ -1,5 +1,7 @@
 # Win11-OCI-A1
 
+**English** · [Tiếng Việt](README.vi.md) · [简体中文](README.zh-CN.md)
+
 ![A browser tab with Apache Guacamole showing the Windows desktop on the A1: ArtCraft Launcher with its list of apps, PdfCraft open behind it](docs/images/guacamole-artcraft.png)
 
 *Controlled from a web browser through [Apache Guacamole](https://guacamole.apache.org/), which connects to the
