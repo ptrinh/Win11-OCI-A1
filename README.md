@@ -180,6 +180,14 @@ sudo scripts/a1-host-memory.sh on ksm       # merge identical pages of container
 sudo scripts/a1-host-memory.sh status | off | install
 ```
 
+Measured with three machines that each had Notepad, Explorer and Edge open (0.36 GB of anonymous
+memory each): KSM took 57 to 88 MB from each, a fifth, for a `ksmd` that used 1 to 33 % of a core
+depending on its pace; `park` put a machine's 0.3 GB into 0.07 GB of compressed swap in 3 to 4
+seconds, and the first program started in it afterwards came up in 0.8 to 1.5 s, not 0.4 s. For a
+handful of machines on an A1 neither is worth switching on: four machines in use are under 2 GB of
+the 24, and the four cores run out first. Both are for hosts with a dozen machines or more and
+memory short, and parking the idle ones is the cheaper of the two ([docs/oci-a1.md](docs/oci-a1.md)).
+
 KSM lets one container learn, by timing, whether another holds a page with given contents: do not run
 it between people who must not learn about each other.
 

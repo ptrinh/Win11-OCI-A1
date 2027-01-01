@@ -160,26 +160,65 @@ identical pages (`prctl(PR_SET_MEMORY_MERGE)` before anything else starts; the c
 unprivileged container). It changes nothing until the host runs KSM. `scripts/a1-host-memory.sh`
 switches KSM and zram on the host and puts an idle container away (`park`).
 
-**Not measured under control for these machines.** While this work was done another test on the same
-VM was switching the host's zram and KSM on and off for its own containers, and the measurement here
-was held back so that the two would not disturb each other. One thing could be read off without
-touching anything, while that test had KSM on (2000 pages every 20 ms, after its first full scan):
+Measured with three test machines made for it (image 0.6.0 built from source, 2 cores and 4 GB
+each, the machine in use and the other containers of the VM left alone), host load 1 to 7, one run.
+Both switches were off before and are off again after.
 
-| Machine | Anonymous memory before (KSM off) | With the host's KSM on | Merged mappings in its processes (`/proc/PID/ksm_stat`) |
-| --- | --- | --- | --- |
-| the one in use | 209 MB | 144 MB | 36 MB |
-| test machine, Explorer open, 1920x1080 | 193 MB | 140 MB | 37 MB |
-| test machine, Explorer and Notepad open | 169 MB | 134 MB | 35 MB |
-| test machine started after that scan had passed | 121 MB | 121 MB | 0 |
+*Before, both off.*
 
-So `A1_KSM=1` works from an unprivileged container, and KSM took about 35 MB from each machine, a
-fifth to a quarter, within one scan. The "before" figures are from up to an hour earlier and the
-machines were used in between, so the differences are not exact; what `ksmd` cost for these machines
-cannot be told apart from what it cost for the other test's containers; and zram with `park` was not
-tried on them at all. In absolute terms it is little: four machines would give back about 0.15 GB,
-where two macOS machines in iDroid-OCI-A1 (where the script comes from) gave back 2 GB at 6 % of a
-core for `ksmd`. For a handful of machines on an A1 neither switch is needed; they are there for hosts
-with many machines, and `A1_KSM=1` costs nothing while the host's KSM is off.
+| Each of the three machines | Idle desktop | Notepad, Explorer and Edge (one page) open |
+| --- | --- | --- |
+| Processes | not counted in this run (15 in the runs above) | 27 |
+| Anonymous memory | 116 MB | 353 to 361 MB |
+| Kernel memory | 22 MB | 87 to 93 MB |
+| Processor | 0.2 % of a core | 2.7 to 3.1 % of a core |
+
+*KSM*, switched on with the three machines in the second state:
+
+| | |
+| --- | --- |
+| Anonymous memory of each machine after one minute at 2000 pages every 20 ms | 268 to 300 MB: 57 to 88 MB less, about a fifth |
+| After six minutes | the same (268 to 300 MB): all of it came in the first minute |
+| Merged mappings in a machine's processes (`/proc/PID/ksm_stat`) | 93 to 103 MB |
+| `ksmd` at 2000 pages every 20 ms | 12 to 33 % of a core, for the whole host |
+| `ksmd` at the script's own pace, 500 pages every 50 ms (two minutes, after the above) | 0.8 % of a core; what was merged stayed merged |
+| Notepad started in a machine: time until its process was there | 0.36 and 0.37 s before, 0.37 and 0.48 s with KSM on |
+
+`ksmd` looks at every page that any container of the host has offered, and on this VM that included
+a macOS container of several GB and the machine in use, so its cost is the host's and not these three
+machines'; how long the slower pace takes to find the same pages was not measured, and neither was
+what KSM takes from machines that only idle at their desktop (an earlier look, while another test had
+KSM on, showed about 35 MB for a machine with Explorer open and nothing for one it had not reached yet).
+
+*zram and `park`*, after that (KSM stopped, what it had merged still merged):
+
+| | |
+| --- | --- |
+| `park` of one machine | 3.2 to 3.9 s; charged memory 1272 to 1462 MB (most of it file cache) down to 53 to 64 MB; 312 to 383 MB into swap |
+| All three parked | 1007 MB in swap, held in 197 MB of memory (5 to 1); anonymous memory left in the machines 1 to 6 MB each |
+| A parked machine 60 to 90 s later, nobody using it | 20 to 38 MB of anonymous memory back, 290 to 380 MB still in swap: Edge and the desktop keep touching a little |
+| Notepad started in a parked machine: time until its process was there | 0.8 s (parked 90 s before) and 1.5 s (parked 60 s before, with Edge open in front); 0.36 to 0.38 s when not parked |
+| The second and third start after that | 0.42 and 0.40 s |
+
+So a parked machine gives back about 0.3 GB (its anonymous memory, kept in a fifth of that), and the
+first thing done in it afterwards takes half a second to a second longer. How smooth a window moves
+right after a park was not measured: the pointer's drag in these runs did not hit a window's title.
+
+**Is it worth it.** On an A1, for a handful of machines: no. A machine in use is about 0.45 GB
+(anonymous and kernel memory), so four are under 2 GB of the 24, and what runs out first is the four
+cores. Reckoned from the figures above, not measured with that many machines:
+
+- KSM gives about 75 MB for each machine with a browser open, so about 1 GB needs some thirteen such
+  machines, against a `ksmd` that never stops and the side channel named in the README. Leave it off
+  unless the host holds a dozen machines or more and memory, not the processor, is what is short.
+  Two macOS machines in iDroid-OCI-A1 (where the script comes from) gave back 2 GB; these machines
+  hold far less memory to begin with.
+- zram with `park` gives about 0.3 GB for each machine put away, at no cost while nothing is
+  swapped. It starts to matter where more machines are open than memory holds, which on an A1 with
+  nothing else on it is some tens of machines, most of them idle; from there, parking the idle ones
+  is the cheaper of the two switches.
+
+`A1_KSM=1` stays the default: it costs nothing while the host's KSM is off.
 
 ## Upstream 0.6.0, and the build from source
 
