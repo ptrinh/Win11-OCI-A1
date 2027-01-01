@@ -256,6 +256,33 @@ static void wrong_machine(const std::u16string& nt_path, u16 machine) {
     win32k::tell_display("x86 " + narrow(shown));
 }
 
+// Where the first word of a command line ends: the program, in quotation marks if its path has spaces.
+static size_t first_word(const std::u16string& line) {
+    size_t at = line.find_first_not_of(u' ');
+    if (at == std::u16string::npos) return line.size();
+    at = line[at] == u'"' ? line.find(u'"', at + 1) : line.find(u' ', at);
+    return at == std::u16string::npos ? line.size() : at + (line[at] == u'"');
+}
+
+// A program for MS-DOS or for 16-bit Windows: Windows has nothing that runs it, on no 64-bit processor. The user may have installed an
+// emulator that does, and named it in POCKETNT_DOS or POCKETNT_WIN16, as the beginning of a command line: that one is started, with the
+// program's path and arguments behind it. By default neither is set, and Windows says what it says on a computer.
+static bool old_program_handler(NTSTATUS why, std::u16string& image_nt, const std::u16string& line, std::u16string& handed) {
+    const bool dos = why == st::INVALID_IMAGE_PROTECT || (why == st::INVALID_IMAGE_NOT_MZ && upcase(image_nt).ends_with(u".COM"));
+    if (!dos && why != st::INVALID_IMAGE_WIN_16) return false;
+    const char* named = getenv(dos ? "POCKETNT_DOS" : "POCKETNT_WIN16");
+    if (!named || !*named) return false;
+    const std::u16string with = widen(named);
+    std::u16string handler = with.substr(0, first_word(with));
+    std::erase(handler, u'"');
+    handler.erase(0, handler.find_first_not_of(u' '));
+    if (handler.empty()) return false;
+    const std::u16string program = image_nt.rfind(u"\\??\\", 0) == 0 ? image_nt.substr(4) : image_nt;
+    handed = with + u" \"" + program + u"\"" + line.substr(first_word(line));
+    image_nt = dos_to_nt(handler);
+    return true;
+}
+
 // (ProcessHandle, ThreadHandle, ProcessDesiredAccess, ThreadDesiredAccess, ProcessObjectAttributes,
 //  ThreadObjectAttributes, ProcessFlags, ThreadFlags, ProcessParameters, CreateInfo, AttributeList)
 NTSYS(NtCreateUserProcess) {
@@ -350,6 +377,17 @@ NTSYS(NtCreateUserProcess) {
     // The image must be one we can run.
     NTSTATUS s;
     auto sec = open_image_section(image_nt, s);
+    std::u16string handed;  // the command line, if another program runs this one
+    if (!sec) {
+        std::u16string handler = image_nt;
+        NTSTATUS hs;
+        if (old_program_handler(s, handler, ustr(pp, kCmdLine, *gp<u32>(pp + kFlags) & 1), handed) && (sec = open_image_section(handler, hs))) {
+            PN_INFO("[process] %s is started with %s", narrow(image_nt).c_str(), narrow(handler).c_str());
+            image_nt = handler;
+        } else {
+            handed.clear();
+        }
+    }
     if (!sec) {
         // A file that is no program for Windows NT. CreateProcess then looks whether it is one for cmd.exe, and has its own answers for
         // programs for MS-DOS and 16-bit Windows.
@@ -400,7 +438,7 @@ NTSYS(NtCreateUserProcess) {
     spec.token = token_state(token ? token.get() : process_token().get());
     if (pflags & 0x40) spec.protection = protection;  // PROCESS_CREATE_FLAGS_PROTECTED_PROCESS
     spec.image = image_nt.rfind(u"\\??\\", 0) == 0 ? image_nt.substr(4) : image_nt;
-    spec.cmdline = ustr(pp, kCmdLine, normalized);
+    spec.cmdline = handed.empty() ? ustr(pp, kCmdLine, normalized) : handed;
     // On Linux desktops, redirect `explorer.exe /select,<path>` ("Show in Folder") to the host file manager
     // while leaving plain `explorer.exe` untouched so Windows File Explorer still works normally.
     if (win32k::on_desktop() && upcase(spec.image).ends_with(u"\\EXPLORER.EXE") && !spec.cmdline.empty()) {
