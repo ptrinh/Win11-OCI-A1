@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# What Microsoft's own Windows says to programs for MS-DOS and 16-bit Windows: the reference for kernel/src/image.cpp.
+name: Legacy probe
+on:
+  push:
+    branches: ['claude/legacy-probe']
+permissions:
+  contents: read
+jobs:
+  old:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: open-watcom/setup-watcom@v0
+        with:
+          version: "2.0"
+      - run: |
+          cd probe
+          wcl -q -bt=windows -l=windows -fe=hello16.exe hello16.c
+          wcl -q -bt=dos -l=dos -fe=hellodos.exe hellodos.c
+          ls -l; sha256sum *.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: old-programs
+          path: probe/*.exe
+  windows:
+    needs: old
+    strategy:
+      fail-fast: false
+      matrix:
+        computer: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.computer }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: old-programs
+          path: probe
+      - shell: cmd
+        run: |
+          ver
+          echo %PROCESSOR_ARCHITECTURE%
+          dir /b %SystemRoot%\System32\ntvdm64.dll %SystemRoot%\SysWOW64\ntvdm64.dll %SystemRoot%\System32\ntvdm.exe
+          reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\NtVdm64" /s
+          reg query "HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows NT\CurrentVersion\NtVdm64" /s
+          exit /b 0
+      - shell: cmd
+        working-directory: probe
+        run: |
+          %SystemRoot%\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /out:oldimages.exe oldimages.cs
+          oldimages.exe
+          echo == the real programs, nothing registered
+          hello16.exe a b
+          echo errorlevel %errorlevel%
+          hellodos.exe -n b
+          echo errorlevel %errorlevel%
+          exit /b 0
+      - shell: cmd
+        working-directory: probe
+        run: |
+          for %%k in ("HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\NtVdm64\0PROBE" "HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows NT\CurrentVersion\NtVdm64\0PROBE") do (
+            reg add %%k /v CommandLine /t REG_SZ /d "/c echo handled [%%m] [%%c]" /f
+            reg add %%k /v InternalName /t REG_SZ /d "*" /f
+            reg add %%k /v ProductName /t REG_SZ /d "*" /f
+            reg add %%k /v ProductVersion /t REG_SZ /d "*" /f
+            reg add %%k /v MappedExeName /t REG_SZ /d "%SystemRoot%\System32\cmd.exe" /f
+          )
+          reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\NtVdm64\0PROBE"
+          echo == registered: 64-bit parent
+          hello16.exe a b
+          echo errorlevel %errorlevel%
+          hellodos.exe -n b
+          echo errorlevel %errorlevel%
+          oldimages.exe
+          echo == registered: 32-bit parent
+          %SystemRoot%\SysWOW64\cmd.exe /c "hello16.exe a b & echo errorlevel !errorlevel!"
+          %SystemRoot%\SysWOW64\cmd.exe /c "hellodos.exe -n b"
+          echo == Image File Execution Options
+          reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\hellodos.exe" /v Debugger /t REG_SZ /d "%SystemRoot%\System32\cmd.exe /c echo debugger" /f
+          reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\hello16.exe" /v Debugger /t REG_SZ /d "%SystemRoot%\System32\cmd.exe /c echo debugger" /f
+          hellodos.exe -n b
+          echo errorlevel %errorlevel%
+          reg delete "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\NtVdm64\0PROBE" /f
+          hello16.exe a b
+          echo errorlevel %errorlevel%
+          exit /b 0
