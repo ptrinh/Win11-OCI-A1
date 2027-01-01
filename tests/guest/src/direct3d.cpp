@@ -140,6 +140,7 @@ static int direct3d12() {
             return 1;
         }
     }
+    const unsigned long long drawn = fence->GetCompletedValue();
     // The queue's clock: its timestamps count at the frequency it says, and the calibration says when one was, by the
     // processor's counter.
     UINT64 hz = 0, gpu_then = 0, cpu_then = 0;
@@ -179,7 +180,7 @@ static int direct3d12() {
 
     DWORD* p;
     CK(back->Map(0, nullptr, (void**)&p));
-    printf("  %llu frames; read back %08lx %08lx %08lx\n", (unsigned long long)fence->GetCompletedValue(), p[60 * 320 + 80], p[60 * 320 + 240], p[180 * 320 + 80]);
+    printf("  %llu frames; read back %08lx %08lx %08lx\n", drawn, p[60 * 320 + 80], p[60 * 320 + 240], p[180 * 320 + 80]);
     look(h, 80, 60);
     look(h, 240, 60);
     look(h, 80, 180);
