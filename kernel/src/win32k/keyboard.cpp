@@ -348,6 +348,43 @@ u32 klid_from_hkl(u64 hkl) {
     return 0;
 }
 
+u32 load_layout(const std::u16string& number, u64 hkl, bool substitute) {
+    Layouts& l = shared_layouts();
+    const u32 before = l.count;
+    u32 klid = parse_hex(number);
+    {
+        RegistryLock lock;
+        add_layout(l, klid, klid && substitute ? substitute_of(klid) : 0);
+        if (!klid || layout_entry(klid).klid != klid) {
+            // user32 names the layout of the system's language where Windows has none with that number.
+            klid = klid_from_hkl(hkl);
+            if (!klid) add_layout(l, klid = static_cast<u16>(hkl));
+        }
+    }
+    for (u32 i = 0; i < l.count; ++i) {
+        if (l.at[i].klid != klid) continue;
+        if (i >= before) {
+            l.at[i].loaded = true;
+            update_keyboard_metric();
+        }
+        return klid;
+    }
+    return 0;
+}
+
+bool unload_layout(u32 klid) {
+    Layouts& l = shared_layouts();
+    for (u32 i = 0; i < l.count; ++i) {
+        if (l.at[i].klid != klid) continue;
+        if (!l.at[i].loaded) return false;
+        std::copy(l.at + i + 1, l.at + l.count, l.at + i);
+        --l.count;
+        update_keyboard_metric();
+        return true;
+    }
+    return false;
+}
+
 u32 layout_charset(u32 klid) {
     const u16 lang = layout_entry(klid).lang;
     switch (lang & 0x3FF) {

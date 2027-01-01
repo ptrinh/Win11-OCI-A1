@@ -173,6 +173,12 @@ void set_process_layout(u32 pid, u32 klid) {
         }
 }
 
+bool layout_in_use(u32 klid) {
+    for (auto& [tid, q] : queues().by_tid)
+        if (q->layout == klid) return true;
+    return false;
+}
+
 std::vector<u32> gui_processes() {
     std::vector<u32> out;
     for (auto& [tid, q] : queues().by_tid)

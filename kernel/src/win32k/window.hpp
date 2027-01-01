@@ -314,6 +314,7 @@ Queue& queue_of(u32 tid);
 void queue_gone(u32 tid);  // answers those who wait for it, and forgets it
 Queue* find_queue(u32 tid);  // null when the thread has none
 void set_process_layout(u32 pid, u32 klid);  // KLID for every thread of a process
+bool layout_in_use(u32 klid);  // whether a thread has made it its own
 
 // Sends a message and returns the window procedure's result. For a window of another
 // thread it waits for that thread, answering messages sent here meanwhile.

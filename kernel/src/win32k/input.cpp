@@ -254,11 +254,24 @@ NTSYS(NtUserGetKeyboardLayoutList) {
     return k;
 }
 
+// The thread types with this layout from now on. WM_INPUTLANGCHANGE goes to its focused or active top-level window.
+static void make_thread_layout(Call& c, u32 next, u32 flags) {
+    const u32 tid = w32(c).tid, cur = thread_layout(tid);
+    if (flags & 0x100 /*KLF_SETFORPROCESS*/) set_process_layout(current_pid(), next);
+    if (next == cur) return;
+    Queue& q = queue_of(tid);
+    q.layout = next;
+    q.accent = 0;
+    Window* w = window(q.focus);
+    if (!w) w = window(q.active);
+    if (w) w = w->top();
+    if (w && w != desktop() && w->tid == tid) send_message(c, w, 0x51 /*WM_INPUTLANGCHANGE*/, layout_charset(next), layout_handle_of(next));
+}
+
 // NtUserActivateKeyboardLayout(hkl, flags) -> the previous HKL, 0 if none such. KLF_SETFORPROCESS: 0x100.
-// WM_INPUTLANGCHANGE goes to the thread's focused or active top-level window.
 NTSYS(NtUserActivateKeyboardLayout) {
     const u64 hklarg = c.arg(0);
-    const u32 flags = c.arg32(1), tid = w32(c).tid, cur = thread_layout(tid);
+    const u32 cur = thread_layout(w32(c).tid);
     u32 next = 0;
     if (hklarg == 1) next = layout_next(cur);
     else if (hklarg == 0) next = layout_prev(cur);
@@ -268,40 +281,41 @@ NTSYS(NtUserActivateKeyboardLayout) {
         return 0;
     }
     const u64 old = layout_handle_of(cur);
-    if (flags & 0x100 /*KLF_SETFORPROCESS*/) set_process_layout(current_pid(), next);
-    if (next == cur) return old;
-    Queue& q = queue_of(tid);
-    q.layout = next;
-    q.accent = 0;
-    Window* w = window(q.focus);
-    if (!w) w = window(q.active);
-    if (w) w = w->top();
-    if (w && w != desktop() && w->tid == tid) send_message(c, w, 0x51 /*WM_INPUTLANGCHANGE*/, layout_charset(next), layout_handle_of(next));
+    make_thread_layout(c, next, c.arg32(1));
     return old;
 }
 
-// PROBE (test branch only): what user32 passes.
-static void probe_args(Call& c, const char* name, int count) {
+// NtUserLoadKeyboardLayoutEx(the layout's file, where its tables are in it, ?, ?, ?, UNICODE_STRING* with the layout's number, the
+// handle that user32 has worked out, flags) -> HKL, 0 if there is none such. Seen from what user32 passes for LoadKeyboardLayoutW;
+// the file is not needed, keyboard.cpp reads the tables itself. KLF_ACTIVATE 1, KLF_SUBSTITUTE_OK 2, KLF_SETFORPROCESS 0x100.
+NTSYS(NtUserLoadKeyboardLayoutEx) {
+    const u64 us = c.arg(5);
+    const u32 flags = c.arg32(7);
     AddressSpace& as = AddressSpace::get();
-    for (int i = 0; i < count; ++i) {
-        const u64 a = c.arg(i);
-        logf("[probe] %s arg%d = %llx\n", name, i, static_cast<unsigned long long>(a));
-        if (a > 0x10000 && as.readable(a, 64)) {
-            const u64* q = gp<u64>(a);
-            logf("[probe]   -> %llx %llx %llx %llx %llx %llx %llx %llx\n", (unsigned long long)q[0], (unsigned long long)q[1], (unsigned long long)q[2],
-                 (unsigned long long)q[3], (unsigned long long)q[4], (unsigned long long)q[5], (unsigned long long)q[6], (unsigned long long)q[7]);
-            const u16 len = *gp<u16>(a);
-            const u64 buf = q[1];
-            if (len && len < 200 && buf > 0x10000 && as.readable(buf, len)) {
-                std::u16string t(gp<char16_t>(buf), len / 2);
-                logf("[probe]   string: %s\n", narrow(t).c_str());
-            }
-        }
+    std::u16string name;
+    if (us && as.readable(us, 16)) {
+        const u16 len = *gp<u16>(us);
+        const u64 text = *gp<u64>(us + 8);
+        if (len && len <= 32 && text && as.readable(text, len)) name.assign(gp<char16_t>(text), len / 2);
     }
+    const u32 klid = load_layout(name, c.arg(6), (flags & 2) != 0);
+    if (!klid) {
+        set_last_error(c, 87);  // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    if (flags & 1) make_thread_layout(c, klid, flags);
+    return layout_handle_of(klid);
 }
-NTSYS(NtUserLoadKeyboardLayoutEx) { probe_args(c, "LoadKeyboardLayoutEx", 10); return 0; }
-NTSYS(NtUserUnloadKeyboardLayout) { probe_args(c, "UnloadKeyboardLayout", 4); return 0; }
-NTSYS(NtUserSetImeHotKey) { probe_args(c, "SetImeHotKey", 5); return 0; }
+
+// NtUserUnloadKeyboardLayout(hkl) -> whether it is gone. Not one of the user's preload list, and not one that a thread types with.
+NTSYS(NtUserUnloadKeyboardLayout) {
+    const u32 klid = klid_from_hkl(c.arg(0));
+    if (!klid || layout_in_use(klid) || !unload_layout(klid)) {
+        set_last_error(c, 87);  // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    return 1;
+}
 
 // NtUserGetKeyboardType(type): 0 enhanced 101/102-key (4), 1 subtype (0), 2 function keys (12)
 NTSYS(NtUserGetKeyboardType) {
