@@ -728,7 +728,10 @@ class Client:
             first = flat[0]
             if w * h <= 1 << 16 and not (flat != first).any():
                 return head + struct.pack(">i", ENC_TIGHT) + b"\x80" + bytes((int(first[2]), int(first[1]), int(first[0])))
-            rgb = part[:, :, 2::-1].tobytes()
+            # A colour at a time: an index with a step of -1 copies pixel by pixel, which took eight times as long.
+            planes = np.empty((h, w, 3), np.uint8)
+            planes[:, :, 0], planes[:, :, 1], planes[:, :, 2] = part[:, :, 2], part[:, :, 1], part[:, :, 0]
+            rgb = planes.tobytes()
             if len(rgb) < 12:
                 return head + struct.pack(">i", ENC_TIGHT) + b"\x00" + rgb
             z = self.streams[0]
