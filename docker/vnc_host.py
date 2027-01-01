@@ -780,8 +780,9 @@ class Client:
                 parts = []
                 for x, y, bw, bh in boxes:
                     bw, bh = min(bw, sw - x), min(bh, sh - y)
-                    if bw > 0 and bh > 0:
-                        parts.append((w.shadow[y:y + bh, x:x + bw].copy(), x, y))
+                    for at in range(0, max(bw, 0), 2048):  # Tight takes no rectangle wider than 2048
+                        if bh > 0:
+                            parts.append((w.shadow[y:y + bh, x + at:x + min(bw, at + 2048)].copy(), x + at, y))
             for part, x, y in parts:
                 rects.append(self.encode(part, x, y))
             if self.shape != w.cursor and ENC_CURSOR in self.encodings:
