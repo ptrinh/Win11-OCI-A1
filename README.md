@@ -42,6 +42,11 @@ issues, not upstream's.
 > administrator of its machine, with the rights of the container's user. Run programs you trust, keep
 > the ports on the loopback, and give each person a container of their own.
 
+![The Windows desktop on the A1 with ArtCraft Launcher open: its list of apps, each with an Install button](docs/images/artcraft-launcher.jpg)
+
+*The desktop as a VNC viewer gets it, 1280x800, on an A1 without a GPU: ArtCraft Launcher, a program for x64
+drawn with Direct3D 12, which Windows' own translator and software renderer run here.*
+
 ## What was seen working
 
 On an A1 (4 Neoverse-N1 cores, 24 GB, Ubuntu, kernel 7.0, Docker 29) on 2027-01-01, upstream release 0.5.7
