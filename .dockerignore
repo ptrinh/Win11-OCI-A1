@@ -1,0 +1,5 @@
+# The image is built from docker/, the licence files and PocketNT's release archive, which the Dockerfile downloads.
+*
+!docker
+!LICENSE
+!ADDITIONAL-TERMS.md

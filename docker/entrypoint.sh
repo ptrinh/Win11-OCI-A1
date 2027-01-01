@@ -1,0 +1,204 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Starts Windows programs on PocketNT in a container without a GPU and without a screen, and
+# serves the desktop to a browser (noVNC, port 8080) and to VNC viewers (port 5900).
+#
+# Settings are environment variables, A1_* for what this fork adds and POCKETNT_* for what
+# PocketNT reads itself. A1_PROFILE=a1 (the default) chooses values that were measured on an
+# Oracle Cloud Ampere A1 (docs/oci-a1.md); A1_PROFILE=upstream leaves PocketNT as it comes,
+# in upstream's own window. A value that is set always wins over the profile's.
+set -u
+
+HERE=/opt/pocketnt
+DATA=${A1_DATA:-/data}
+ROOT=${POCKETNT_ROOT:-$DATA/rootfs}
+export POCKETNT_ROOT=$ROOT
+export XDG_STATE_HOME=$DATA/state      # kernel.log
+say() { echo "[a1] $*"; }
+
+# ---- the profile ----
+profile=${A1_PROFILE:-a1}
+default() { # NAME VALUE-for-a1 VALUE-for-upstream
+    local name=$1 value
+    if [ "$profile" = upstream ]; then value=$3; else value=$2; fi
+    [ -n "${!name+x}" ] || export "$name=$value"
+}
+default A1_VIEWER direct x11              # direct: docker/vnc_host.py is the screen; x11: upstream's pocketnt-desktop in Xvnc
+default A1_RESOLUTION 1280x800 1280x800   # the screen of Windows; a viewer may change it (A1_RESIZE)
+default A1_FPS 30 60                      # frames a second that Windows composes and viewers are sent
+default A1_RENDERER warp lavapipe         # Direct3D: warp (Microsoft's, in Windows) or lavapipe (Mesa's Vulkan on the processor)
+default A1_RENDER_THREADS 2 0             # lavapipe's threads (0: one for each processor it sees)
+default A1_IDLE_HIDE 1 0                  # direct: Windows composes nothing while no viewer is connected
+default A1_WALLPAPER none keep            # none: black in place of the picture
+default A1_SERVICES_OFF "" ""             # services that never start: names with spaces or commas between
+default A1_VNC_ZLIB 1 1                   # direct: the level of compression, 1 to 9
+default A1_VNC_COMPRESSION 2 2            # x11: noVNC's compression level, 0 to 9
+default A1_VNC_QUALITY 6 6                # x11: noVNC's JPEG quality, 0 to 9
+default A1_RESIZE scale scale             # noVNC: scale (the picture is scaled) or remote (Windows takes the size of the browser's window)
+default A1_EDGE 1 1                       # Microsoft Edge is installed with Windows: 750 MB
+default A1_LANGUAGE en en
+default A1_UPDATES 0 0                    # x11: 1 has pocketnt-desktop ask GitHub once a day for a new PocketNT
+
+case $A1_RESOLUTION in *x*) ;; *) say "A1_RESOLUTION must be WIDTHxHEIGHT"; exit 2 ;; esac
+case $A1_VIEWER in direct | x11) ;; *) say "A1_VIEWER must be direct or x11"; exit 2 ;; esac
+
+# ---- what the computer has to allow ----
+[ "$(getconf PAGESIZE)" = 4096 ] || { say "this kernel has memory pages of $(getconf PAGESIZE) bytes; Windows needs 4096."; exit 1; }
+scope=$(cat /proc/sys/kernel/yama/ptrace_scope 2>/dev/null || echo 0)
+[ "$scope" -lt 2 ] || { say "kernel.yama.ptrace_scope is $scope on the host; PocketNT needs 0 or 1 (sudo sysctl kernel.yama.ptrace_scope=1)."; exit 1; }
+mkdir -p "$DATA" "$XDG_STATE_HOME" 2>/dev/null
+[ -w "$DATA" ] || { say "$DATA is not writable for $(id -un) ($(id -u)). Use a named volume, or chown the folder to $(id -u)."; exit 1; }
+
+# ---- Windows: Microsoft's, fetched by PocketNT's own setup.sh, never part of the image ----
+if [ ! -d "$ROOT" ]; then
+    if [ "${ACCEPT_MICROSOFT_LICENSE:-}" != yes ]; then
+        cat <<EOF
+No Windows is installed in $ROOT.
+PocketNT contains no Windows. Its setup gets Windows 11 for ARM64 from Microsoft's servers
+(6.4 GB), and Microsoft's license terms apply to it. If you have a license for Windows 11
+and accept Microsoft's license terms, start the container again with
+    -e ACCEPT_MICROSOFT_LICENSE=yes
+EOF
+        exit 1
+    fi
+    free=$(df -Pk "$DATA" | awk 'NR == 2 { print int($4 / 1048576) }')
+    say "installing Windows ($A1_LANGUAGE): $free GB free, about 14 GB are needed meanwhile"
+    args=(--accept-license --language "$A1_LANGUAGE" --root "$ROOT")
+    [ "$A1_EDGE" = 1 ] && args+=(--edge)
+    [ -n "${A1_IMAGE:-}" ] && args+=(--image "$A1_IMAGE")
+    ( # setup.sh says nothing while it downloads and unpacks; the sizes do.
+        while sleep 20; do
+            [ -f "$DATA/windows-$A1_LANGUAGE.esd" ] && [ ! -d "$ROOT.part" ] && echo "  downloaded: $(($(stat -c %s "$DATA/windows-$A1_LANGUAGE.esd") / 1048576)) MB"
+            [ -d "$ROOT.part" ] && echo "  unpacked: $(du -sm "$ROOT.part" 2>/dev/null | cut -f1) MB"
+        done
+    ) &
+    ticker=$!
+    $HERE/setup.sh "${args[@]}" </dev/null
+    status=$?
+    kill $ticker 2>/dev/null
+    [ "$status" = 0 ] || { say "Windows was not installed (setup.sh: $status). Start the container again to go on."; exit 1; }
+fi
+# A newer image over an older Windows: its drivers (setup.sh --update).
+if [ -f $HERE/version ] && ! cmp -s $HERE/version "$ROOT.version"; then
+    $HERE/setup.sh --update --root "$ROOT" && say "Windows got the drivers of this PocketNT"
+fi
+
+# ---- what PocketNT reads ----
+export POCKETNT_HZ=$A1_FPS
+case $A1_RENDERER in
+    warp) export POCKETNT_GPU=0 ;;
+    lavapipe)
+        unset POCKETNT_GPU
+        [ "$A1_RENDER_THREADS" = 0 ] || export LP_NUM_THREADS=$A1_RENDER_THREADS ;;
+    *) say "A1_RENDERER must be warp or lavapipe"; exit 2 ;;
+esac
+if [ -n "$A1_SERVICES_OFF" ] && [ -z "${POCKETNT_SERVICES:-}" ]; then
+    POCKETNT_SERVICES=$(echo "$A1_SERVICES_OFF" | tr -s ' ,' '\n\n' | sed '/^$/d; s/$/=4/' | paste -sd,)
+    export POCKETNT_SERVICES
+fi
+
+# ---- settings inside Windows, with its own reg.exe; once for each change of the setting ----
+applied=$DATA/state/a1-applied
+want="wallpaper=$A1_WALLPAPER"
+if [ "$(cat "$applied" 2>/dev/null)" != "$want" ]; then
+    reg() { POCKETNT_GPU=0 $HERE/pocketnt --root "$ROOT" reg.exe "$@" </dev/null >/dev/null 2>>"$DATA/state/a1-reg.log"; }
+    ok=0
+    if [ "$A1_WALLPAPER" = none ]; then
+        # PocketNT's shell paints the background colour where the picture cannot be read; without a name it takes Windows' own picture.
+        reg add 'HKCU\Control Panel\Desktop' /v WallPaper /t REG_SZ /d 'C:\Windows\Web\none' /f || ok=1
+    elif [ -f "$applied" ]; then
+        reg add 'HKCU\Control Panel\Desktop' /v WallPaper /t REG_SZ /d '' /f || ok=1
+    fi
+    [ $ok = 0 ] && echo "$want" >"$applied" || say "a setting of Windows was not written (see $DATA/state/a1-reg.log)"
+fi
+
+# ---- the viewer for browsers: noVNC, which speaks to the VNC server through websockify ----
+web=/tmp/web
+mkdir -p $web && ln -sf /usr/share/novnc/* $web/
+cat >$web/index.html <<EOF
+<!doctype html><meta charset="utf-8"><title>Windows on PocketNT</title>
+<meta http-equiv="refresh" content="0; url=vnc.html?autoconnect=1&reconnect=1&resize=$A1_RESIZE&compression=$A1_VNC_COMPRESSION&quality=$A1_VNC_QUALITY">
+EOF
+websockify --web $web 8080 127.0.0.1:5900 >/tmp/websockify.log 2>&1 &
+version=$($HERE/pocketnt-desktop --version 2>/dev/null | cut -d' ' -f2)
+say "PocketNT $version, A1_VIEWER=$A1_VIEWER, ${A1_RESOLUTION} at ${A1_FPS} frames a second, renderer $A1_RENDERER, services off: ${POCKETNT_SERVICES:-none}"
+say "browser: http://127.0.0.1:8080/  VNC: port 5900  (publish both on the host's loopback only)"
+stop_all() { kill $(jobs -p) 2>/dev/null; }
+
+# ---- the screen ----
+if [ "$A1_VIEWER" = direct ]; then
+    # docker/vnc_host.py is the display of PocketNT's kernel and the VNC server in one: no X server, no window.
+    python3 /opt/a1/vnc_host.py serve "$@" &
+    host=$!
+    trap 'say "stopping: Windows shuts down"; kill -TERM $host 2>/dev/null' TERM INT
+    wait $host
+    status=$?
+    # A signal ends "wait" at once; Windows is given its time to shut down.
+    while kill -0 $host 2>/dev/null; do
+        wait $host
+        status=$?
+    done
+    say "Windows has ended ($status)"
+    stop_all
+    exit $status
+fi
+
+# A1_VIEWER=x11: upstream's pocketnt-desktop in a window that fills the screen of an X server that is a VNC server.
+export DISPLAY=:1
+rm -f /tmp/.X1-lock /tmp/.X11-unix/X1
+security=(-SecurityTypes None)
+if [ -n "${A1_VNC_PASSWORD:-}" ]; then
+    printf '%s\n' "$A1_VNC_PASSWORD" | vncpasswd -f >/tmp/vncpasswd && chmod 600 /tmp/vncpasswd
+    security=(-SecurityTypes VncAuth -PasswordFile /tmp/vncpasswd)
+fi
+unset A1_VNC_PASSWORD
+Xvnc :1 -geometry "$A1_RESOLUTION" -depth 24 -rfbport 5900 "${security[@]}" -AlwaysShared -AcceptSetDesktopSize=1 \
+    -FrameRate "$A1_FPS" -desktop "Windows on PocketNT" -nolisten tcp >/tmp/xvnc.log 2>&1 &
+for _ in $(seq 50); do [ -e /tmp/.X11-unix/X1 ] && break; sleep 0.1; done
+[ -e /tmp/.X11-unix/X1 ] || { say "Xvnc did not start:"; cat /tmp/xvnc.log; exit 1; }
+xsetroot -solid '#1b2a3a' 2>/dev/null
+openbox --config-file /opt/a1/openbox.xml >/tmp/openbox.log 2>&1 &
+export SDL_VIDEODRIVER=x11 SDL_AUDIODRIVER=dummy
+export SDL_RENDER_DRIVER=${SDL_RENDER_DRIVER:-software}   # the window's picture is copied by the processor: no OpenGL of Mesa for that
+
+[ "$A1_UPDATES" = 1 ] && $HERE/pocketnt-desktop --updates || $HERE/pocketnt-desktop --no-updates
+desktop=
+stop() {
+    say "stopping: Windows shuts down"
+    trap - TERM INT
+    if [ -n "$desktop" ]; then
+        kill -TERM "$desktop" 2>/dev/null
+        for _ in $(seq 200); do kill -0 "$desktop" 2>/dev/null || break; sleep 0.1; done
+        kill -KILL "$desktop" 2>/dev/null
+    fi
+    stop_all
+    exit 0
+}
+trap stop TERM INT
+# pocketnt-desktop was seen to wait for ever before it had started Windows, twice in some twenty starts on the A1
+# (docs/oci-a1.md, "What was seen to fail"). So it is looked at after a while, and started again if Windows is not there.
+tries=0
+while :; do
+    tries=$((tries + 1))
+    ${A1_WRAP:-} $HERE/pocketnt-desktop --root "$ROOT" "$@" >"$DATA/state/desktop.out" 2>&1 &   # A1_WRAP: a debugger or tracer in front
+    desktop=$!
+    ( sleep "${A1_START_TIMEOUT:-45}"
+      if kill -0 $desktop 2>/dev/null && ! pgrep -x pocketnt >/dev/null; then
+          echo "[a1] pocketnt-desktop has not started Windows after ${A1_START_TIMEOUT:-45} s: $(ls /proc/$desktop/task | wc -l) thread(s); windows:"
+          xwininfo -root -tree 2>&1 | grep -v 'has no name' | head -12
+          touch /tmp/a1-stuck
+          kill -KILL $desktop
+      fi ) &
+    watch=$!
+    wait $desktop
+    status=$?
+    kill $watch 2>/dev/null
+    [ -e /tmp/a1-stuck ] && [ $tries -lt 3 ] || break
+    rm -f /tmp/a1-stuck
+    say "starting pocketnt-desktop again (try $((tries + 1)))"
+done
+say "pocketnt-desktop ended ($status); the last lines of $DATA/state/desktop.out:"
+tail -5 "$DATA/state/desktop.out"
+stop_all
+exit $status

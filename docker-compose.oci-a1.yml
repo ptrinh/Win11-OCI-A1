@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Windows programs on PocketNT on an Oracle Cloud Ampere A1 VM (arm64 Neoverse-N1, 4 cores, 24 GB,
+# no KVM, no GPU), beside whatever else the VM runs. docs/oci-a1.md has the measurements behind
+# these numbers.
+#
+#   ACCEPT_MICROSOFT_LICENSE=yes docker compose -f docker-compose.oci-a1.yml up -d
+#
+# The viewer and VNC listen on the VM's loopback only (they have no password unless
+# A1_VNC_PASSWORD is set): reach them through an SSH tunnel
+# (ssh -L 8097:127.0.0.1:8097 vm) or a private network such as Tailscale.
+
+services:
+  windows:
+    image: ghcr.io/ptrinh/pocketnt-oci-a1:latest
+    platform: linux/arm64
+    init: true
+    restart: "no"
+    # No seccomp=unconfined, no privileges, no devices: PocketNT's own seccomp filter and
+    # process_vm_readv work under Docker's default profile.
+    cpus: 2
+    cpu_shares: 16
+    mem_limit: 4g
+    stop_grace_period: 30s
+    ports:
+      - "127.0.0.1:8097:8080"   # browser (noVNC)
+      - "127.0.0.1:5907:5900"   # VNC (Apache Guacamole, any VNC viewer)
+    environment:
+      # Windows is Microsoft's. "yes" says that you have a license for Windows 11 and accept
+      # Microsoft's license terms; without it nothing is downloaded.
+      ACCEPT_MICROSOFT_LICENSE: "${ACCEPT_MICROSOFT_LICENSE:-}"
+      A1_PROFILE: "a1"
+    volumes:
+      - pocketnt-data:/data
+
+volumes:
+  pocketnt-data:
