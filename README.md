@@ -42,10 +42,10 @@ issues, not upstream's.
 > administrator of its machine, with the rights of the container's user. Run programs you trust, keep
 > the ports on the loopback, and give each person a container of their own.
 
-![The Windows desktop on the A1 with ArtCraft Launcher open: its list of apps, each with an Install button](docs/images/artcraft-launcher.jpg)
+![A browser tab with Apache Guacamole showing the Windows desktop on the A1: ArtCraft Launcher with its list of apps, PdfCraft open behind it](docs/images/guacamole-artcraft.png)
 
-*The desktop as a VNC viewer gets it, 1280x800, on an A1 without a GPU: ArtCraft Launcher, a program for x64
-drawn with Direct3D 12, which Windows' own translator and software renderer run here.*
+*Controlled from a web browser through [Apache Guacamole](https://guacamole.apache.org/), which connects to the
+container's VNC port. On the A1, without a GPU: ArtCraft Launcher and PdfCraft, programs for x64.*
 
 ## What was seen working
 
