@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Several Windows machines on one Oracle Cloud Ampere A1, one container for each person, all
+# from ONE installed Windows. README.md ("Several machines") has the steps and
+# docs/oci-a1.md the measurements.
+#
+# Before the first "up": install Windows once into the volume win11-base with
+# docker-compose.oci-a1.yml (or docker run), stop that container, and make the machines:
+#
+#   scripts/a1-machines.sh add win11-base win11-1
+#   scripts/a1-machines.sh add win11-base win11-2
+#   scripts/a1-machines.sh add win11-base win11-3
+#   A1_VNC_PASSWORD_1=... A1_VNC_PASSWORD_2=... A1_VNC_PASSWORD_3=... \
+#     docker compose -f docker-compose.machines.yml up -d
+#
+# One person for each container: PocketNT does not keep Windows users apart, and whoever
+# reaches a machine's desktop is its administrator. Each machine has its own ports (on the
+# VM's loopback only) and its own password, so each gets one connection in Apache Guacamole
+# (protocol VNC, host 127.0.0.1 or the tunnel's address, port 5908, 5909, 5910...).
+
+x-machine: &machine
+  image: ghcr.io/ptrinh/win11-oci-a1:latest
+  platform: linux/arm64
+  init: true
+  restart: unless-stopped
+  cpus: 2            # the most one machine may take; four cores are shared by all
+  cpu_shares: 16     # the machines yield to the VM's other work
+  mem_limit: 4g      # a limit, not a reservation: an idle desktop holds 0.15 GB
+  stop_grace_period: 30s
+
+services:
+  win11-1:
+    <<: *machine
+    hostname: win11-1
+    ports: ["127.0.0.1:8098:8080", "127.0.0.1:5908:5900"]
+    environment: { A1_PROFILE: a1, A1_VNC_PASSWORD: "${A1_VNC_PASSWORD_1:-}" }
+    volumes: ["win11-1:/data"]
+  win11-2:
+    <<: *machine
+    hostname: win11-2
+    ports: ["127.0.0.1:8099:8080", "127.0.0.1:5909:5900"]
+    environment: { A1_PROFILE: a1, A1_VNC_PASSWORD: "${A1_VNC_PASSWORD_2:-}" }
+    volumes: ["win11-2:/data"]
+  win11-3:
+    <<: *machine
+    hostname: win11-3
+    ports: ["127.0.0.1:8100:8080", "127.0.0.1:5910:5900"]
+    environment: { A1_PROFILE: a1, A1_VNC_PASSWORD: "${A1_VNC_PASSWORD_3:-}" }
+    volumes: ["win11-3:/data"]
+
+# Made by scripts/a1-machines.sh (overlay volumes on win11-base), not by compose.
+volumes:
+  win11-1: { external: true }
+  win11-2: { external: true }
+  win11-3: { external: true }

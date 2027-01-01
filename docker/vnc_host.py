@@ -16,7 +16,7 @@ compressed once and sent, and nothing is composed while nobody looks.
   vnc_host.py shot FILE.bmp        write the picture to a file
   vnc_host.py stats                counters, as JSON
 
-Settings (environment): A1_RESOLUTION, A1_FPS, A1_VNC_PORT (5900), A1_VNC_PASSWORD,
+Settings (environment): A1_RESOLUTION, A1_SCALE, A1_VIEWER_RESIZE, A1_MAX_PIXELS, A1_FPS, A1_VNC_PORT (5900), A1_VNC_PASSWORD,
 A1_VNC_ZLIB (the level of compression, 1 to 9, or rle), A1_IDLE_HIDE (1: tell Windows that nobody
 looks while no viewer is connected), POCKETNT_ROOT, and all that PocketNT reads itself.
 
@@ -306,6 +306,16 @@ class Windows:
         self.fps = min(240, max(1, int(os.environ.get("A1_FPS", "30"))))
         w, h = (os.environ.get("A1_RESOLUTION", "1280x800") + "x").split("x")[:2]
         self.want = (int(w), int(h))
+        # A1_SCALE: the size of text and icons, 100 to 300 (per cent; 100 is 96 DPI), or auto: 100, and a viewer that asks
+        # for a screen wider than A1_HIDPI_WIDTH (one on a display with two device pixels for each point, which asks for
+        # all of them) gets half of it each way, which the viewer shows at twice the size. A1_VIEWER_RESIZE=0: the screen
+        # stays A1_RESOLUTION whatever a viewer asks for. A1_MAX_PIXELS: the most a viewer's request may make the screen.
+        scale = os.environ.get("A1_SCALE", "auto")
+        self.auto_scale = scale == "auto"
+        self.dpi = 96 if self.auto_scale else 96 * min(300, max(100, int(scale))) // 100
+        self.viewer_resize = os.environ.get("A1_VIEWER_RESIZE", "1") == "1"
+        self.hidpi_width = int(os.environ.get("A1_HIDPI_WIDTH", "2000"))
+        self.max_pixels = max(640 * 400, int(os.environ.get("A1_MAX_PIXELS", "2304000")))
         self.idle_hide = os.environ.get("A1_IDLE_HIDE", "1") == "1"
         self.programs = programs
         self.lock = threading.Condition()
@@ -337,7 +347,7 @@ class Windows:
         self.kernel = os.fork()
         if self.kernel == 0:
             os.setpgid(0, 0)
-            os.environ.setdefault("POCKETNT_DPI", "96")
+            os.environ.setdefault("POCKETNT_DPI", str(self.dpi))
             os.environ.setdefault("POCKETNT_HZ", str(self.fps))
             os.dup2(os.open("/dev/null", os.O_RDONLY), 0)
             os.execv(args[0], args)
@@ -395,10 +405,19 @@ class Windows:
             self.say("g")
 
     def resize(self, w, h):
-        w, h = min(4096, max(640, w)), min(4096, max(400, h))
+        """What a viewer asks the screen to be. Returns whether it is taken at all."""
+        if not self.viewer_resize:
+            return False
+        if self.auto_scale and w > self.hidpi_width:
+            w, h = w // 2, h // 2
+        if w * h > self.max_pixels:
+            f = (self.max_pixels / (w * h)) ** 0.5
+            w, h = int(w * f), int(h * f)
+        w, h = min(4096, max(640, w)) & ~1, min(4096, max(400, h)) & ~1
         if (w, h) != self.want:
             self.want = (w, h)
-            self.say(f"z {w} {h} 96")
+            self.say(f"z {w} {h} {self.dpi}")
+        return True
 
     # -- what the kernel says --
     def follow(self):
@@ -604,7 +623,7 @@ class Client:
                 w.lock.wait(1)
             self.size = w.size if w.shadow is not None else w.want
             self.generation = w.generation
-        name = b"Windows on PocketNT"
+        name = b"Win11-OCI-A1"
         self.send(struct.pack(">HHBBBBHHHBBB3xI", self.size[0], self.size[1], 32, 24, 0, 1, 255, 255, 255, 16, 8, 0, len(name)) + name)
         return True
 
@@ -646,9 +665,9 @@ class Client:
             elif kind == 251:  # SetDesktopSize
                 width, height, screens = struct.unpack(">xHHBx", self.recv(7))
                 self.recv(16 * screens)
-                w.resize(width, height)
+                taken = w.resize(width, height)
                 with self.cond:
-                    self.answer = (1, 0)
+                    self.answer = (1, 0 if taken else 1)  # 1: "resize is administratively prohibited"
                     self.cond.notify_all()
             else:
                 raise EOFError(f"unknown message {kind}")

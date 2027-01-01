@@ -32,7 +32,7 @@ USER nt
 WORKDIR /home/nt
 VOLUME /data
 EXPOSE 8080 5900
-LABEL org.opencontainers.image.source="https://github.com/ptrinh/PocketNT-OCI-A1" \
+LABEL org.opencontainers.image.source="https://github.com/ptrinh/Win11-OCI-A1" \
       org.opencontainers.image.description="Unchanged PocketNT (github.com/everettjf/PocketNT) in a container for Oracle Cloud Ampere A1: no GPU, no KVM, a browser or VNC as the screen. Contains no Windows files." \
       org.opencontainers.image.licenses="GPL-3.0-only"
 ENTRYPOINT ["/opt/a1/entrypoint.sh"]

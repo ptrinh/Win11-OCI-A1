@@ -1,174 +1,232 @@
-<img src="site/static/icon.svg" width="96" height="96" alt="The PocketNT icon: the Android robot with a window in its body">
+# Win11-OCI-A1
 
-# PocketNT
+**Windows 11 ARM64 programs in Docker on an Oracle Cloud "Always Free" Ampere A1 VM (arm64, 4 cores,
+24 GB, no KVM, no GPU, no screen), used from a browser or a VNC viewer.**
 
-**Run Windows programs on Android, and in beta on Linux and macOS: ARM64 natively, x64 and 32-bit x86 too.**
+There is no virtual machine: unmodified Windows programs and Microsoft's own DLLs run in ordinary
+Linux processes on a user-mode NT kernel, so no KVM is needed and ARM64 code runs directly on the A1's
+cores. That kernel is not ours: see [Based on](#based-on). This repository adds what a rented server
+needs around it:
 
-PocketNT is a user-mode NT kernel. It loads unmodified Windows programs and Microsoft's own DLLs
-into ordinary processes, where ARM64 code runs directly on the phone's CPU, and it answers the
-system calls they make. There is no virtual machine; only a Mac needs a small one, for the Linux below. Programs for Intel and AMD (x64 and 32-bit x86) run too: Windows 11 for Arm brings
-a translator for them, Prism, and PocketNT runs it.
+- a **Docker image** (`ghcr.io/ptrinh/win11-oci-a1`, linux/arm64) that holds the kernel's unchanged
+  Linux release and **no file of Windows**;
+- a **display for a machine without one**: `docker/vnc_host.py` is the kernel's screen and a VNC server
+  in one process, with noVNC for browsers. It replaces an X server plus upstream's window and costs a
+  third of the processor time when a window is dragged;
+- **settings chosen from measurements** on an A1 ([docs/oci-a1.md](docs/oci-a1.md)), each one an
+  environment variable;
+- **several machines from one installed Windows** (one container for each person), with the memory and
+  disk they can share.
 
-[![Watch the video on YouTube: PocketNT 0.2.0 runs x64 Windows programs on a Pixel 10 Pro](site/static/images/video-x64.jpg)](https://youtu.be/5ws9RY33JBY)
+## Based on
+
+**[PocketNT](https://github.com/everettjf/PocketNT)** by [everettjf](https://github.com/everettjf) and
+its contributors, [GPL-3.0](LICENSE) with [additional terms](ADDITIONAL-TERMS.md) for its name and icon.
+Win11-OCI-A1 is a fork of it for one kind of computer and a changed version in the GPL's sense: what is
+changed is listed under [License](#license). It is not PocketNT and not an edition of it, and its authors
+neither made nor checked nor support this repository. For phones, PCs with a GPU and Macs, and for
+everything about the kernel itself, go to upstream and its
+[documentation](https://github.com/everettjf/PocketNT/tree/main/docs); upstream's documents are kept in
+[docs/](docs/) unchanged, and problems with this image or these scripts belong in this repository's
+issues, not upstream's.
+
+> **Windows is Microsoft's.** Neither this repository nor the image contains Windows. At the first
+> start upstream's own `setup.sh` downloads Windows 11 for ARM64 from Microsoft's servers, and it does so
+> only after you have set `ACCEPT_MICROSOFT_LICENSE=yes`, which says that **you have a license for
+> Windows 11 and accept Microsoft's license terms**. Whether those terms cover your use (a rented
+> server, several machines from one copy) is for you to check; upstream says the same in
+> [docs/windows-image.md](docs/windows-image.md). Nobody is signed in to a Microsoft account and no
+> product key is entered anywhere.
+
+> **Not a sandbox.** The kernel does not enforce Windows' security boundaries: every program runs as
+> administrator of its machine, with the rights of the container's user. Run programs you trust, keep
+> the ports on the loopback, and give each person a container of their own.
+
+## What was seen working
+
+On an A1 (4 Neoverse-N1 cores, 24 GB, Ubuntu, kernel 7.0, Docker 29) on 2027-01-01, upstream release 0.5.7,
+Windows 11 Pro 26H2 (build 26300.10251), in a container limited to 2 cores, while the VM did other work:
 
 | | |
 | --- | --- |
-| **Android** | Phones and tablets, ARM64: [download the APK](https://github.com/everettjf/PocketNT/releases) |
-| **Linux** (beta) | Computers with ARM64 or x64, without a virtual machine: [download and use](docs/linux.md) |
-| **macOS** (beta) | Macs with an Apple chip: [download and use](docs/macos.md) |
+| Docker's default seccomp profile, no privileges, no devices, no host setting changed | works |
+| Download and installation of Windows by upstream's `setup.sh` | 6.4 GB in about a minute, the whole installation about 5 minutes, 7.6 GB afterwards |
+| Desktop, taskbar, Start menu | works |
+| File Explorer, Notepad (typing, symbols with Shift) | works |
+| Command Prompt and PowerShell 5.1 in windows | works (PowerShell takes 20 to 40 s to its first prompt) |
+| Task Manager, Registry Editor | works |
+| Microsoft Edge 158, a page over HTTPS | works, software rendering |
+| Network: `curl.exe` over HTTPS, `ping` | works |
+| Installing an MSI (7-Zip 24.09 x64, `msiexec /qn`) | works, 28 s |
+| An x64 program through Prism (7-Zip's benchmark) | works, 60 to 80 % of the ARM64 build's speed |
+| An ARM64 program (7-Zip's benchmark) against the same on Linux | the same speed, within the noise of a busy VM |
+| Browser (noVNC page and WebSocket), VNC viewer, Apache Guacamole (VNC) | works |
+| `docker stop` | Windows shuts down, 15 s |
+| Sound, a GPU, RDP, USB, printing | not there: see [Limits](#limits) |
 
-**New in 0.5.7**: older games in full screen are seen, and run at full speed; games with 256 colors start; frames reach the display without a copy; sound comes sooner; and more programs work, among them Blender 3.6, Sublime Text and OpenSSH. In 0.5.6 more games saw the gamepad, LibreOffice in dark colors showed what is in its windows, Windows was installed on a Mac also from *Applications*, and calls sounded better. 0.5.5 brought back icons that were blank with a large display scaling, and Windows starts on newer Huawei devices. 0.5.3 brought a gamepad on the screen, programs that speak and that share the screen, and repairs for 32-bit programs, LINE and dialogs that were out of sight. 0.5.2 brought Direct3D 9, which most games from before 2010 use, on the phone's GPU, faster Direct3D 11 and OpenGL, and the screen's own frame rate. 0.5.1 brought keyboards of several languages, windows that snap to the edges, and less memory for the desktop. 0.5.0 brought Linux and macOS, as a beta, and on every system fewer console programs and installers that end at random, sentences from input methods and password managers that keep their capitals and signs, and faster folders with many files. 0.3 brought OpenGL up to 3.3 on the phone's GPU, for games such as SuperTuxKart and Luanti, game controllers, x64 programs that start faster from the second time on, a keyboard with all the keys of a PC, sleep, the GPU in Task Manager, and many repairs. The [changelog](CHANGELOG.md) has all of it. The video above shows x64 programs, new in 0.2.0 (1:40). The first video shows the way
-[from the download of Windows to its desktop](https://youtu.be/SWrLO1bKi5s) (1:49):
+That is one run of each on one VM, not a test suite. What upstream tests is in
+[docs/programs.md](docs/programs.md).
 
-[<img src="site/static/images/video.jpg" width="320" alt="Watch the first video on YouTube: PocketNT 0.1.0, from the download of Windows to its programs">](https://youtu.be/SWrLO1bKi5s)
+## Start
 
-![Explorer on a Pixel 10 Pro](site/static/images/explorer.jpg)
+The VM needs Docker and 15 GB of free disk (7.6 GB stay in use). Nothing is installed on the host.
 
-| Start | Window switcher |
+```sh
+docker run -d --name win11-1 --init --cpus 2 --cpu-shares 16 --memory 4g --stop-timeout 30 \
+  -e ACCEPT_MICROSOFT_LICENSE=yes \
+  -e A1_VNC_PASSWORD='choose one' \
+  -v win11-base:/data \
+  -p 127.0.0.1:8098:8080 -p 127.0.0.1:5908:5900 \
+  ghcr.io/ptrinh/win11-oci-a1:latest
+docker logs -f win11-1      # the download and the installation, then "browser: ..."
+```
+
+or `ACCEPT_MICROSOFT_LICENSE=yes docker compose -f docker-compose.oci-a1.yml up -d`.
+Read the note about Microsoft's license above before you set that variable.
+
+Then, from your own computer:
+
+```sh
+ssh -L 8098:127.0.0.1:8098 -L 5908:127.0.0.1:5908 your-vm
+```
+
+and open <http://127.0.0.1:8098/> in a browser, or point a VNC viewer at `127.0.0.1:5908`. In Apache
+Guacamole it is a connection with protocol VNC, that port and the password. The ports are published on
+the VM's loopback only; do not open them to the Internet (VNC's password is eight characters and the
+traffic is not encrypted).
+
+From the VM's shell:
+
+```sh
+docker exec win11-1 python3 /opt/a1/vnc_host.py run notepad.exe      # start a program
+docker exec win11-1 python3 /opt/a1/vnc_host.py open /data/file.txt  # open a file of the volume
+docker exec win11-1 pocketnt cmd.exe /c ver                          # a console program, output here
+docker exec win11-1 python3 /opt/a1/measure.py snapshot              # processes, memory, disk
+docker stop win11-1                                                  # Windows shuts down first
+```
+
+The volume's folder is drive `Z:\data` in Windows; `C:` is `/data/rootfs`.
+
+## Settings
+
+`A1_PROFILE=a1` (the default) sets the values in the middle column; `A1_PROFILE=upstream` leaves
+the kernel as it comes, in upstream's own window inside an X server. A variable that you set always wins.
+The figures behind each choice are in [docs/oci-a1.md](docs/oci-a1.md).
+
+| Variable | `a1` | `upstream` | What it does |
+| --- | --- | --- | --- |
+| `A1_VIEWER` | `direct` | `x11` | `direct`: `vnc_host.py` is the screen and the VNC server. `x11`: upstream's `pocketnt-desktop` in Xvnc with openbox. Dragging a window: 60 % of a core against 155 %. |
+| `A1_FPS` | `30` | `60` | Frames a second that Windows composes and viewers get (`POCKETNT_HZ`). 60 costs half as much processor time again for 35 frames a second. |
+| `A1_RENDERER` | `warp` | `lavapipe` | Direct3D without a GPU: Microsoft's WARP, or Mesa's lavapipe through upstream's Vulkan path. |
+| `A1_RENDER_THREADS` | `2` | `0` | lavapipe's threads (`0`: one for each processor). |
+| `A1_WALLPAPER` | `none` | `keep` | `none`: a black desktop. A window dragged over the picture sends twice the bytes. |
+| `A1_IDLE_HIDE` | `1` | `0` | `direct`: Windows is told that its screen is hidden while no viewer is connected, and composes nothing. |
+| `A1_KSM` | `1` | unset | Lets the host merge this container's identical memory pages (only while the host runs KSM, see below). |
+| `A1_RESOLUTION` | `1280x800` | `1280x800` | The screen. A viewer that asks for another size gets it (Guacamole and noVNC with `resize=remote` do). |
+| `A1_VNC_ZLIB` | `1` | | `direct`: compression level 1 to 9, or `rle`. |
+| `A1_VNC_PASSWORD` | none | none | VNC asks for it. Without one, anybody who reaches the port is in. |
+| `A1_SERVICES_OFF` | none | none | Windows services that never start, by name (`POCKETNT_SERVICES`). |
+| `A1_RESIZE` | `scale` | `scale` | noVNC: `scale` the picture, or `remote`: Windows takes the size of the browser's window. |
+| `A1_EDGE` | `1` | `1` | Microsoft Edge is installed with Windows (1.1 GB). Only at installation. |
+| `A1_LANGUAGE` | `en` | `en` | The language of Windows that is downloaded. Only at installation. |
+| `ACCEPT_MICROSOFT_LICENSE` | | | `yes`: see the note at the top. Needed once, for the download. |
+
+Upstream's own variables (`POCKETNT_*`, in its [docs/linux.md](docs/linux.md)) pass through.
+
+Container limits that were measured with: `--cpus 2 --cpu-shares 16 --memory 4g`. A bare desktop holds
+0.12 GB of anonymous memory, with Edge and four other programs open 0.46 GB, so the memory limit is
+room for what you run and for file cache, not a need (a smaller limit was not tried).
+
+## Several machines
+
+One container is one Windows machine for one person. More of them can share nearly everything:
+
+```sh
+# 1. Install once, as above, into the volume win11-base. Install what every machine shall have.
+docker stop win11-1 && docker rm win11-1
+
+# 2. Make machines on top of it. Each is a Docker volume: an overlay whose lower layer is the base.
+scripts/a1-machines.sh add win11-base win11-1
+scripts/a1-machines.sh add win11-base win11-2
+scripts/a1-machines.sh add win11-base win11-3
+
+# 3. One container for each, with its own ports and password.
+docker compose -f docker-compose.machines.yml up -d
+```
+
+| | |
 | --- | --- |
-| ![The Start menu](site/static/images/start.jpg) | ![The window switcher over Task Manager](site/static/images/switcher.jpg) |
+| Shared by all machines | Windows itself and what was installed in the base: 7.6 GB on disk once, and once in the host's file cache |
+| A machine's own | what it writes: registry, the user's folder, programs installed later. About 0.3 GB after its first start |
+| Identity | each machine gets a `MachineGuid` and a serial number of drive `C:` of its own at its first start. The computer's name is `POCKETNT` in all of them (the kernel sets it), and so is the user's name |
+| Memory | see [docs/oci-a1.md](docs/oci-a1.md): an idle desktop is about 0.15 GB of memory that nothing else can use |
+| Not kept apart | nothing inside one machine: one person for each container. Between containers it is Docker's isolation |
 
-| LibreOffice Calc, x64 | Audacity 4, x64 |
+Once machines exist, no container may mount the base volume itself (the script refuses while one
+runs): to change the base, remove the machines first. `scripts/a1-machines.sh ls` shows what each
+machine wrote, `rm NAME` removes one.
+
+Two switches are the host's, for when memory gets short, and are never touched from a container:
+
+```sh
+sudo scripts/a1-host-memory.sh on zram      # compressed swap in RAM
+sudo scripts/a1-host-memory.sh park win11-3   # put an idle machine away now
+sudo scripts/a1-host-memory.sh on ksm       # merge identical pages of containers with A1_KSM=1
+sudo scripts/a1-host-memory.sh status | off | install
+```
+
+KSM lets one container learn, by timing, whether another holds a page with given contents: do not run
+it between people who must not learn about each other.
+
+## Limits
+
+- **No GPU.** Direct3D is computed on the processor. Desktop programs and a browser are usable; games
+  and video are not what this is for.
+- **No sound** reaches the viewer, and there is **no RDP**: what runs is not Windows' kernel with its
+  Remote Desktop service but single programs on a user-mode kernel, whose screen this fork serves as VNC.
+- **One desktop for each container.** Two viewers of one machine see and steer the same screen.
+- Windows reports the **host's** 4 processors and 24 GB whatever the container's limits are.
+- `x11` viewer only: `pocketnt-desktop` was seen to hang at its start three times in about twenty,
+  each time right after a console command had run. The entrypoint waits for that command's processes
+  to end and starts the window again if no Windows process appears within 45 seconds. The cause was not found.
+- What the kernel cannot run yet is in upstream's [docs/roadmap.md](docs/roadmap.md) and
+  [docs/programs.md](docs/programs.md).
+
+## Troubleshooting
+
+| What you see | What to do |
 | --- | --- |
-| ![LibreOffice Calc for x64 with a table and a chart](site/static/images/calc-x64.jpg) | ![Audacity 4 for x64 plays a track](site/static/images/audacity-x64.jpg) |
+| `No Windows is installed in /data/rootfs` | Set `ACCEPT_MICROSOFT_LICENSE=yes` after reading the note at the top. |
+| `kernel.yama.ptrace_scope is 2` or `3` | The kernel needs 0 or 1 on the host: `sudo sysctl kernel.yama.ptrace_scope=1`. Ubuntu's default is 1. |
+| `memory pages of 16384 bytes` (or 65536) | Windows needs 4 KB pages. Oracle's Ubuntu images have them; some arm64 kernels do not. |
+| `/data is not writable` | Use a named volume. The container runs as user 1000. |
+| The download stops | Start the container again; it goes on. 15 GB must be free. |
+| A black screen with a taskbar | That is the desktop: `A1_WALLPAPER=keep` brings the picture back. |
+| The browser page says it cannot connect | `docker logs` must show `browser: ...`; the tunnel must forward the port you published. |
+| A console program started with `vnc_host.py raw` has no window | Use `run`, which starts it as the Start menu does. |
+| Everything is slow | `docker exec NAME python3 /opt/a1/measure.py idle 20` shows which process takes the time, and how often the container's CPU limit held it back. |
 
-![PowerShell on the desktop](site/static/images/powershell.jpg)
+Logs: `docker logs`, and `/data/state/pocketnt/kernel.log` in the volume.
 
-[Website](https://pocketnt.com) · [Software that runs](https://pocketnt.com/software) · [Discord](https://discord.gg/GJquA7AbEs) · [Telegram](https://t.me/pocketnt) · [Report a problem](https://github.com/everettjf/PocketNT/issues)
+## Building
 
-These pictures are from the app on a Pixel 10 Pro, with an English Windows. And on computers, in beta:
-
-| Linux: the desktop on Ubuntu | macOS: SuperTuxKart on the Mac's GPU |
-| --- | --- |
-| ![The Windows desktop with File Explorer in a window on Ubuntu](site/static/images/linux.jpg) | ![SuperTuxKart for Windows in a window on a Mac](site/static/images/mac-game.jpg) |
-
-The desktop around the Mac's window is drawn.
-
-## Status
-
-PocketNT is young: 0.1.0 was its first public version, and many programs will not start yet.
-
-It is tested on two phones, a Pixel 10 Pro and a Pixel 6, with Windows 11 Pro 26H2 (build 26300.10251),
-in English, Chinese, Japanese, German and Arabic. We have no others to try it on, so this is where
-[your report](https://github.com/everettjf/PocketNT/issues) helps most.
-
-| Area | Works today |
-| --- | --- |
-| Phone | Setup on the phone alone, with the download of Windows, in 19 languages; the app in 25, touch, programs as Android windows, the phone's files as a drive |
-| Computers (beta) | The desktop in a window, with sound, the GPU and the clipboard, and console programs in the terminal, on [Linux](docs/linux.md) and on [the Mac](docs/macos.md) |
-| Desktop | Icons, wallpaper, Recycle Bin, drag and drop, and a clipboard shared with Android |
-| Shell | PocketNT's own Start menu with search, taskbar, window switcher, notification area and notifications |
-| Folders | Explorer's windows: browse, copy, move, rename, delete, undo, properties, Control Panel |
-| Programs | Microsoft Edge, Firefox, Visual Studio Code, LibreOffice, Paint.NET, VLC, 7-Zip, Notepad++, Git, Node.js, Python and [more](docs/programs.md); Windows' own Notepad, Registry Editor and Task Manager |
-| x64 programs | Through Prism, with Direct3D 11 on the GPU and sound: LibreOffice, Audacity, Obsidian, qBittorrent, RetroArch, ScummVM, Chocolate Doom, MPC-HC, Notepad++, Node.js, Python and [more](docs/programs.md#for-x64) |
-| 32-bit programs (x86) | Through Prism too, with the 32-bit part of Windows: Firefox, 7-Zip, Notepad++, WinMerge, VLC, SumatraPDF and [more](docs/programs.md#for-x86-32-bit), and the many installers that are 32-bit programs |
-| Frameworks | .NET 10 and .NET Framework 4.8, with WinForms and WPF; PowerShell 5 and 7; Electron; web pages in programs (WebView2); management consoles such as Services and Event Viewer |
-| Installers | Windows Installer packages (MSI), with their entries in Start and in the list of programs |
-| Command line | `cmd.exe` and many of the System32 console tools, in a console window or over adb |
-| System | A user account that logs on, services, `lsass`, local RPC and COM, the phone's time zone |
-| Network | Sockets, DNS, HTTPS and `ping` |
-| Graphics | Direct3D 9, Direct3D 11 and OpenGL 3.3 on the phone's GPU through Vulkan; Direct2D, DirectWrite and DirectComposition; Direct3D 12 on the processor |
-| Sound | Programs play and record through Android's audio |
-
-PocketNT runs ARM64 programs, since 0.2.0 also x64 ones, and since 0.2.5 32-bit ones (x86), with them the installers of many
-64-bit programs. Where a program has an ARM64 version, take that: it starts faster. [Programs that work](docs/programs.md) says more.
-
-Not supported yet: Store and other packaged apps (the Windows 11 Start menu, taskbar and Settings are
-such apps), printing, AAC sound, and Windows' own firewall and task scheduler. The
-[roadmap](docs/roadmap.md) says what comes next and lists the known limits.
-
-**On security.** Programs run with the rights of the Android app that hosts them, and nothing more.
-Inside, PocketNT does not enforce Windows' own boundaries: file permissions, restricted tokens and app
-containers are kept but not checked. A browser's sandbox starts, but protects less than it does on
-Windows. Do not use PocketNT to open what you do not trust.
-
-## Install
-
-On a phone or tablet; for computers see [Linux](docs/linux.md) and [the Mac](docs/macos.md).
-
-You need an arm64 phone or tablet with Android 10 or later, about 14 GB of free space, and a license for Windows 11. No computer, no root.
-
-1. Download the APK from the [releases](https://github.com/everettjf/PocketNT/releases) and open it on the phone. [If Google Play Protect warns](docs/use.md#when-google-play-protect-warns).
-2. Choose the language of Windows, one of 19, and accept Microsoft's terms.
-3. Tap *Download and install*. The app contains no Windows files; it downloads Windows from Microsoft's server, 6.4 GB, checks it and installs it.
-
-[Install](docs/install.md) has the details, and what to do if it does not work.
-
-## Use
-
-A tap is a click, a long press a right click. One finger scrolls, two zoom. *Mouse* in the bar turns touches into a
-trackpad for a pointer drawn on the desktop, with a dock for its buttons and wheel. The keyboard appears when you tap
-where text goes. The button with three lines in the taskbar opens a menu with everything else: a window of its own for a program, the
-phone's storage as a drive, a report to copy when something fails.
-
-[Use](docs/use.md) goes through it, with files, displays, keyboards, and what the app asks of the network.
-
-## How it works
-
-![PocketNT's architecture, from top to bottom: unmodified programs; Windows' own DLLs; system calls, caught with seccomp; PocketNT with its kernel, drivers and shell; and below it Android, Linux (beta) or macOS (beta)](docs/images/architecture.svg)
-
-- **Loading.** PocketNT maps `ntdll.dll` and the program, sets up what Windows would, and lets
-  Microsoft's own loader do the rest.
-- **x64 programs.** Windows' DLLs have a second view for them, still ARM64 code, and only the program's own code goes through
-  Prism. PocketNT does for Prism what Windows' kernel does.
-- **System calls.** Each system call in Windows code raises a signal, and PocketNT serves the
-  call. It reads the call numbers from the DLLs at start, so it is not tied to one Windows build.
-- **Processes.** Every Windows process is a process of Android or Linux. Windows, registry changes and shared
-  kernel objects live in memory that all of them map.
-- **Memory.** The DLLs that programs have in common are in the phone's memory once.
-- **Shell.** The desktop's icons and folder windows are Microsoft's code. Start, the taskbar and
-  notifications are a small program of PocketNT's own.
-- **Graphics.** Microsoft's Direct3D runtime loads PocketNT's display driver, which draws with the
-  phone's Vulkan driver. Without a GPU, Microsoft's software renderer (WARP) takes over.
-- **Computers.** On Linux the same kernel runs as it does on Android. On a Mac it runs in a small Linux that PocketNT brings, and draws through Metal.
-
-[docs/architecture.md](docs/architecture.md) goes through each part.
-
-## Documentation
-
-Also on [pocketnt.com](https://pocketnt.com/docs/install), with a [blog](https://pocketnt.com/blog).
-
-- [Install](docs/install.md) and [use](docs/use.md), on a phone
-- [Linux](docs/linux.md) and [macOS](docs/macos.md), in beta
-- [Programs that work](docs/programs.md): what was tried, where to get it, how to install it; also as [a list to search](https://pocketnt.com/software)
-- [The Windows image](docs/windows-image.md): where to get it, which files work
-- [Architecture](docs/architecture.md): how each part works
-- [Hardware reporting](docs/hardware.md): what Windows programs are told about the phone's CPU, GPU and memory
-- [Development](docs/development.md): build, run from a shell, debug, test
-- [Roadmap](docs/roadmap.md): what is done, what comes next, known limits
-- [Changelog](CHANGELOG.md)
-- [Contributing](CONTRIBUTING.md) and [security](SECURITY.md)
-
-## Clean room
-
-PocketNT is original work, written from public documentation, public structure layouts, and
-observation of what Windows programs ask for at run time. It contains no Microsoft code.
-
-## Thanks
-
-To [iDroid](https://github.com/tiann/iDroid), which runs iOS on Android. It showed that another system's programs can run
-natively on a phone, on a kernel made for them, and gave us the idea for PocketNT. The code here is our own.
+The image is built by GitHub Actions on an arm64 runner ([.github/workflows/docker.yml](.github/workflows/docker.yml))
+from upstream's published Linux archive, whose checksum is pinned in the [Dockerfile](Dockerfile); the
+workflow fails if a file of Windows is found in the image. Upstream's source is kept in this repository
+unchanged, and upstream's own workflows are switched off in the fork.
 
 ## License
 
-[GPL-3.0](LICENSE), with [additional terms](ADDITIONAL-TERMS.md) for the name and the icon. You may use, study, change and share PocketNT; what you distribute that is built on it has to be
-under the same license, with its source. The license covers PocketNT only. Windows and the programs you run have
-their own.
+[GPL-3.0](LICENSE), as upstream. The image carries upstream's release 0.5.7 as published, byte for
+byte, and upstream's source is kept here unchanged. What this repository adds, and so what is changed:
+the files under `docker/`, `scripts/a1-*.sh`, the compose files, the `Dockerfile`, the workflow
+`docker.yml`, this README and `docs/oci-a1.md`, all under the same license; upstream's README was
+replaced by this one and its workflows are switched off here. `scripts/a1-host-memory.sh` comes from
+[iDroid-OCI-A1](https://github.com/ptrinh/iDroid-OCI-A1), the same kind of project for iOS and macOS.
 
-### Name and icon
-
-Forks are welcome, under a name of their own. The license gives no right to the name PocketNT or to its icon, and the
-[additional terms](ADDITIONAL-TERMS.md), which belong to the license, say what a changed version that you publish has to do:
-
-- have a name of its own, not "PocketNT" with something added or a name like it, and an icon of its own. "Based on PocketNT" in the description is fine, and welcome;
-- have an application ID other than `com.pocketnt.app`: Android cannot install two apps with the same one, nor update one with the other;
-- say that it is a changed version, and what you changed, as the GPL requires.
-
-Please also let *Update* and *Report a problem* lead to your own repository (`Updates.java` and `Report.java`). Building PocketNT for
-yourself or for a pull request needs none of this. If your change would be useful to everybody, such as a translation, we would be glad to have it here.
-
-PocketNT is an independent project, not affiliated with or endorsed by Microsoft, Google, Apple or Canonical. Windows is a trademark of
-Microsoft, Android of Google, Mac and macOS of Apple, Ubuntu of Canonical, and Linux of Linus Torvalds.
-
-The Android robot in the icon is reproduced or modified from work created and shared by Google and used according to
-terms described in the [Creative Commons 3.0 Attribution License](https://creativecommons.org/licenses/by/3.0/).
+Win11-OCI-A1 is not a Microsoft product and is not affiliated with or endorsed by Microsoft or Oracle.
+Windows and Windows 11 are trademarks of Microsoft; the name here only says what the programs are
+written for. No file of Windows is shipped in this repository or in the image: you need your own
+license for Windows 11, and Microsoft's license terms apply to the copy that is downloaded from
+Microsoft. Oracle Cloud and Ampere are trademarks of their owners. The license covers the code here
+only: Windows and the programs you run have their own.

@@ -11,12 +11,12 @@
 #   scripts/a1-machines.sh ls                the machines, their base, and what each wrote
 #
 #   # BASE is the volume of a container that installed Windows and was then stopped:
-#   docker run -d --name pocketnt-setup -e ACCEPT_MICROSOFT_LICENSE=yes -v pocketnt-base:/data ghcr.io/ptrinh/pocketnt-oci-a1
-#   docker logs -f pocketnt-setup            # until the desktop is up; install in it what every machine shall have
-#   docker stop -t 30 pocketnt-setup && docker rm pocketnt-setup
-#   scripts/a1-machines.sh add pocketnt-base pocketnt-1
-#   scripts/a1-machines.sh add pocketnt-base pocketnt-2
-#   docker run -d --name pocketnt-1 ... -v pocketnt-1:/data -p 127.0.0.1:8098:8080 -p 127.0.0.1:5908:5900 ghcr.io/ptrinh/pocketnt-oci-a1
+#   docker run -d --name win11-setup -e ACCEPT_MICROSOFT_LICENSE=yes -v win11-base:/data ghcr.io/ptrinh/win11-oci-a1
+#   docker logs -f win11-setup            # until the desktop is up; install in it what every machine shall have
+#   docker stop -t 30 win11-setup && docker rm win11-setup
+#   scripts/a1-machines.sh add win11-base win11-1
+#   scripts/a1-machines.sh add win11-base win11-2
+#   docker run -d --name win11-1 ... -v win11-1:/data -p 127.0.0.1:8098:8080 -p 127.0.0.1:5908:5900 ghcr.io/ptrinh/win11-oci-a1
 #
 # Rules that follow from the base being shared:
 #   - Once a machine exists, NO container may mount BASE itself any more: changing the lower
@@ -39,7 +39,7 @@
 # Docker's own volumes.
 set -euo pipefail
 
-IMAGE="${A1_IMAGE_NAME:-ghcr.io/ptrinh/pocketnt-oci-a1:latest}"
+IMAGE="${A1_IMAGE_NAME:-ghcr.io/ptrinh/win11-oci-a1:latest}"
 die() { echo "a1-machines: $*" >&2; exit 1; }
 name_ok() { case "$1" in ""|*[!a-zA-Z0-9_.-]*) die "bad name: $1" ;; esac; }
 mountpoint() { docker volume inspect -f '{{.Mountpoint}}' "$1"; }

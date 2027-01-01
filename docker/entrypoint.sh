@@ -47,6 +47,9 @@ default() { # NAME VALUE-for-a1 VALUE-for-upstream
 }
 default A1_VIEWER direct x11              # direct: docker/vnc_host.py is the screen; x11: upstream's pocketnt-desktop in Xvnc
 default A1_RESOLUTION 1280x800 1280x800   # the screen of Windows; a viewer may change it (A1_RESIZE)
+default A1_SCALE auto 100                 # direct: text and icons in per cent (100 to 300), or auto: 100, and half the size a HiDPI viewer asks for
+default A1_VIEWER_RESIZE 1 1              # direct: 0 keeps A1_RESOLUTION whatever a viewer asks for
+default A1_MAX_PIXELS 2304000 2304000     # direct: the most pixels a viewer's request may make the screen (1920x1200)
 default A1_FPS 30 60                      # frames a second that Windows composes and viewers are sent
 default A1_RENDERER warp lavapipe         # Direct3D: warp (Microsoft's, in Windows) or lavapipe (Mesa's Vulkan on the processor)
 default A1_RENDER_THREADS 2 0             # lavapipe's threads (0: one for each processor it sees)
@@ -157,7 +160,7 @@ fi
 web=/tmp/web
 mkdir -p $web && ln -sf /usr/share/novnc/* $web/
 cat >$web/index.html <<EOF
-<!doctype html><meta charset="utf-8"><title>Windows on PocketNT</title>
+<!doctype html><meta charset="utf-8"><title>Win11-OCI-A1</title>
 <meta http-equiv="refresh" content="0; url=vnc.html?autoconnect=1&reconnect=1&resize=$A1_RESIZE&compression=$A1_VNC_COMPRESSION&quality=$A1_VNC_QUALITY">
 EOF
 websockify --web $web 8080 127.0.0.1:5900 >/tmp/websockify.log 2>&1 &
@@ -202,7 +205,7 @@ if [ -n "${A1_VNC_PASSWORD:-}" ]; then
 fi
 unset A1_VNC_PASSWORD
 Xvnc :1 -geometry "$A1_RESOLUTION" -depth 24 -rfbport 5900 "${security[@]}" -AlwaysShared -AcceptSetDesktopSize=1 \
-    -FrameRate "$A1_FPS" -desktop "Windows on PocketNT" -nolisten tcp >/tmp/xvnc.log 2>&1 &
+    -FrameRate "$A1_FPS" -desktop "Win11-OCI-A1" -nolisten tcp >/tmp/xvnc.log 2>&1 &
 for _ in $(seq 50); do [ -e /tmp/.X11-unix/X1 ] && break; sleep 0.1; done
 [ -e /tmp/.X11-unix/X1 ] || { say "Xvnc did not start:"; cat /tmp/xvnc.log; exit 1; }
 xsetroot -solid '#1b2a3a' 2>/dev/null

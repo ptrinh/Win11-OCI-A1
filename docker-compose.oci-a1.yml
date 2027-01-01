@@ -8,11 +8,11 @@
 #
 # The viewer and VNC listen on the VM's loopback only (they have no password unless
 # A1_VNC_PASSWORD is set): reach them through an SSH tunnel
-# (ssh -L 8097:127.0.0.1:8097 vm) or a private network such as Tailscale.
+# (ssh -L 8098:127.0.0.1:8098 vm) or a private network such as Tailscale.
 
 services:
   windows:
-    image: ghcr.io/ptrinh/pocketnt-oci-a1:latest
+    image: ghcr.io/ptrinh/win11-oci-a1:latest
     platform: linux/arm64
     init: true
     restart: "no"
@@ -23,15 +23,16 @@ services:
     mem_limit: 4g
     stop_grace_period: 30s
     ports:
-      - "127.0.0.1:8097:8080"   # browser (noVNC)
-      - "127.0.0.1:5907:5900"   # VNC (Apache Guacamole, any VNC viewer)
+      - "127.0.0.1:8098:8080"   # browser (noVNC)
+      - "127.0.0.1:5908:5900"   # VNC (Apache Guacamole, any VNC viewer)
     environment:
       # Windows is Microsoft's. "yes" says that you have a license for Windows 11 and accept
       # Microsoft's license terms; without it nothing is downloaded.
       ACCEPT_MICROSOFT_LICENSE: "${ACCEPT_MICROSOFT_LICENSE:-}"
       A1_PROFILE: "a1"
+      A1_VNC_PASSWORD: "${A1_VNC_PASSWORD:-}"   # VNC asks for it (its first 8 characters); the browser page asks too
     volumes:
-      - pocketnt-data:/data
+      - win11-base:/data
 
 volumes:
-  pocketnt-data:
+  win11-base:
