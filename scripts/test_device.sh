@@ -77,6 +77,7 @@ if command -v zig >/dev/null; then
     mkdir -p build/guest/x64 build/guest/x86
     guest graphics -ld2d1 -ldwrite -ld3d11 -ldxgi -ldcomp -ld3dcompiler_47 -luser32 -lgdi32
     guest hardware -ldxgi -ladvapi32 -lntdll
+    guest limits
     guest sixteen -ld3d11 -ldxgi -luser32 -lgdi32
     [ -n "${X86:-}" ] || guest atomics
     guest changes
@@ -299,6 +300,9 @@ for n in "${names[@]}"; do
         [ -n "${OLD_CPU:-}" ] && env+=" POCKETNT_OLD_CPU=1"
         [ -n "${UNTRAPPED:-}" ] && env+=" POCKETNT_UNTRAPPED=1"
         [ "$n" = dpi ] && env+=" POCKETNT_DPI=192 POCKETNT_SCREEN_SIZE=2560x1600"
+        # A control group as a container with a processor and a half and 1 GB has it (kernel/src/hostinfo.cpp).
+        [ "$n" = limits ] && env+=" POCKETNT_CGROUP=$PNT_DIR/rootfs/t/limits" &&
+            adb shell "mkdir -p $PNT_DIR/rootfs/t/limits && cd $PNT_DIR/rootfs/t/limits && echo '150000 100000' >cpu.max && echo 1073741824 >memory.max && echo 268435456 >memory.current" </dev/null
         [ "$n" = gpu ] && env+=" POCKETNT_GPU_LACKS=transcode"  # its block scenes compare random bytes with WARP
         [[ $n == powersettings || $n == typing ]] && env+=" POCKETNT_INPUT=rootfs/t/input.txt"
         [ "$n" = langswitch ] && env+=" POCKETNT_KEYBOARD=00000409,00000419 POCKETNT_KEYBOARD_EXTRA=00000409,0000040D,0002040D POCKETNT_CTRL_SHIFT_LAYOUT=1 POCKETNT_INPUT=rootfs/t/input.txt"

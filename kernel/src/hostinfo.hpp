@@ -29,6 +29,10 @@ struct HostUsage {
 struct HostProcess : HostUsage {
     std::vector<HostThread> threads;
 };
+// The processors Windows is told of: those of the computer, or as many as the time that the control group of a container
+// allows (cpu.max of cgroup v2, rounded up), if that is less.
+u32 host_cpu_count();
+
 // Bytes that programs can still have; includes what Linux only caches.
 u64 available_memory();
 
@@ -54,6 +58,7 @@ struct HostMemory {
     u64 total, available, committed, limit;
     u64 free = 0, dirty = 0;  // MemFree and Dirty from /proc/meminfo, for memory list counters
 };
+// Of the computer, or of the container where its control group has less memory (memory.max of cgroup v2).
 HostMemory host_memory();
 
 // GPU temperature in tenths of a degree Celsius from Linux thermal_zone sysfs, or 0 if unavailable.

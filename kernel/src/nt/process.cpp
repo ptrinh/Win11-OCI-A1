@@ -940,9 +940,13 @@ NTSYS(NtAlertThread) {
     return st::SUCCESS;
 }
 
-NTSYS(NtGetCurrentProcessorNumber) { return static_cast<NTSTATUS>(std::max(0, sched_getcpu())); }
+// Linux numbers all processors of the computer, and a thread may run on any of them when Windows was told of fewer, as in a
+// container with a limit. Programs index what they keep for each processor with this number: it stays below their count.
+static int current_processor() { return std::max(0, sched_getcpu()) % static_cast<int>(std::max(1u, g_config.cpus)); }
+
+NTSYS(NtGetCurrentProcessorNumber) { return static_cast<NTSTATUS>(current_processor()); }
 NTSYS(NtGetCurrentProcessorNumberEx) {
-    int cpu = std::max(0, sched_getcpu());
+    int cpu = current_processor();
     if (c.arg(0)) {
         *gp<u16>(c.arg(0)) = 0;
         gp<u8>(c.arg(0))[2] = static_cast<u8>(cpu);
