@@ -61,7 +61,7 @@ On an A1 (4 Neoverse-N1 cores, 24 GB, Ubuntu, kernel 7.0, Docker 29) on 2027-01-
 | An x64 program through Prism (7-Zip's benchmark) | works, 60 to 80 % of the ARM64 build's speed |
 | An ARM64 program (7-Zip's benchmark) against the same on Linux | the same speed, within the noise of a busy VM |
 | Browser (noVNC page and WebSocket), VNC viewer, Apache Guacamole (VNC) | works |
-| `docker stop` | Windows shuts down, 15 s |
+| `docker stop` | Windows shuts down, 15 to 21 s (give it `--stop-timeout 30`) |
 | The same with 0.6.0, from upstream's release and built from source here: desktop, Explorer, typing, Edge, MSI, 7-Zip, a viewer's resize | works, same memory and speed within noise |
 | Windows' own Remote Desktop server (`sc start TermService`) | does not start; nothing listens on 3389 |
 | Sound, a GPU, USB, printing | not there: see [Limits](#limits) |
