@@ -1,0 +1,17 @@
+no region
+  below: 20,40-40,80  above: 40,20-150,100
+  the colours: window above above above above window window
+its left part
+  below: 20,40-120,80 in parts  above: 40,20-70,100
+  the colours: window above below below window window window
+nothing
+  below: 20,40-120,80  above: nothing
+  the colours: window below below below window window window
+its right part, and beyond
+  below: 20,40-110,80  above: 110,20-150,100
+  the colours: window below below below above window window
+no region again
+  below: 20,40-40,80  above: 40,20-150,100
+  the colours: window above above above above window window
+exit code 0
+[exit 0]

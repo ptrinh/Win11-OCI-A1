@@ -708,6 +708,7 @@ NTSYS(NtUserSetWindowRgn) {
     if (!w) return 0;
     auto r = get_region(c.arg(1));
     damage(w);
+    Rects less = w->top_level() ? Rects{} : window_extent(w);
     w->has_shape = r != nullptr;
     w->shape.clear();
     if (r) w->shape.assign(r->rects.begin(), r->rects.end());
@@ -717,7 +718,15 @@ NTSYS(NtUserSetWindowRgn) {
     damage(w);
     // The window hears of it as of a new frame, and is asked anew how much of it the client area takes: LINE takes its title bar away then.
     set_window_pos(c, w, 0, 0, 0, 0, 0, 0x37 /*NOSIZE, NOMOVE, NOZORDER, NOACTIVATE, FRAMECHANGED*/ | (c.arg32(2) ? 0 : 0x8 /*NOREDRAW*/));
-    if (!w->dead && (c.arg32(2) || w->top_level())) invalidate(w, nullptr, true, true);  // more of it may be seen now
+    if (w->dead) return 1;
+    if (c.arg32(2) || w->top_level()) invalidate(w, nullptr, true, true);  // more of it may be seen now
+    // What is behind a child shows where that is no more.
+    if (!less.empty())
+        for (const Rect& k : window_extent(w)) subtract(less, k);
+    if (c.arg32(2) && !less.empty() && w->visible()) {
+        const Rect gone = bounds(less);
+        invalidate(w->parent(), &gone, true, true);
+    }
     return 1;
 }
 NTSYS(NtUserGetWindowRgnEx) {
