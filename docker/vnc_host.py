@@ -988,6 +988,96 @@ class Client:
                 pass
 
 
+class WebSocket:
+    """The server's end of a browser's WebSocket, used like the socket of a VNC viewer: what noVNC sends and gets, in binary frames."""
+
+    def __init__(self, sock):
+        self.sock, self.got, self.lock = sock, bytearray(), threading.Lock()
+        self.settimeout, self.setsockopt, self.shutdown, self.close = sock.settimeout, sock.setsockopt, sock.shutdown, sock.close
+
+    def exactly(self, n):
+        data = bytearray()
+        while len(data) < n:
+            part = self.sock.recv(n - len(data))
+            if not part:
+                raise EOFError
+            data += part
+        return data
+
+    def frame(self, kind, data):
+        n = len(data)
+        head = struct.pack(">BB", 0x80 | kind, n) if n < 126 else struct.pack(">BBH", 0x80 | kind, 126, n) if n < 1 << 16 else struct.pack(">BBQ", 0x80 | kind, 127, n)
+        with self.lock:
+            self.sock.sendall(head + data)
+
+    def recv(self, n):
+        while not self.got:
+            first, size = self.exactly(2)
+            length = size & 0x7F
+            if length == 126:
+                (length,) = struct.unpack(">H", self.exactly(2))
+            elif length == 127:
+                (length,) = struct.unpack(">Q", self.exactly(8))
+            if not size & 0x80 or length > 1 << 24:   # a browser always masks; nothing that noVNC sends is as long
+                return b""
+            mask = self.exactly(4)
+            data = self.exactly(length)
+            key = bytes(mask) * (length // 4 + 1)
+            data = (int.from_bytes(data, "little") ^ int.from_bytes(key[:length], "little")).to_bytes(length, "little")
+            if first & 15 == 8:
+                return b""
+            if first & 15 == 9:
+                self.frame(10, data)
+            elif first & 15 in (0, 1, 2):
+                self.got += data
+        data = bytes(self.got[:n])
+        del self.got[:n]
+        return data
+
+    def sendall(self, data):
+        self.frame(2, data)
+
+
+TYPES = {"html": "text/html; charset=utf-8", "js": "text/javascript", "css": "text/css", "json": "application/json", "svg": "image/svg+xml",
+         "png": "image/png", "ico": "image/x-icon", "woff": "font/woff", "woff2": "font/woff2", "ttf": "font/ttf", "oga": "audio/ogg", "mp3": "audio/mpeg"}
+
+
+def browser(windows, sock, password, folder):
+    """One connection of a browser: noVNC's files, or its WebSocket. Without a process of websockify for it, which took 21 MB."""
+    import base64
+    import hashlib
+    from urllib.parse import unquote
+    try:
+        sock.settimeout(30)
+        data = b""
+        while b"\r\n\r\n" not in data:
+            part = sock.recv(4096)
+            if not part or len(data) > 1 << 16:
+                return sock.close()
+            data += part
+        lines = data.split(b"\r\n\r\n")[0].decode("latin-1").split("\r\n")
+        words = lines[0].split(" ")
+        heads = {k.strip().lower(): v.strip() for k, _, v in (line.partition(":") for line in lines[1:])}
+        if "websocket" in heads.get("upgrade", "").lower() and "sec-websocket-key" in heads:
+            accept = base64.b64encode(hashlib.sha1((heads["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+            kinds = [p.strip() for p in heads.get("sec-websocket-protocol", "").split(",")]
+            sock.sendall(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept +
+                          ("\r\nSec-WebSocket-Protocol: binary" if "binary" in kinds else "") + "\r\n\r\n").encode())
+            return Client(windows, WebSocket(sock), password).run()
+        path = unquote(words[1].split("?")[0]).lstrip("/") if len(words) > 1 else ""
+        name = os.path.join(folder, path or "index.html")
+        body = None
+        if words[0] in ("GET", "HEAD") and ".." not in path.split("/") and os.path.isfile(name):
+            with open(name, "rb") as f:
+                body = f.read()
+        sock.sendall((f"HTTP/1.1 {'200 OK' if body is not None else '404 Not Found'}\r\nContent-Length: {len(body or b'')}\r\nConnection: close\r\n"
+                      f"Cache-Control: no-cache\r\nContent-Type: {TYPES.get(name.rsplit('.', 1)[-1], 'application/octet-stream')}\r\n\r\n").encode()
+                     + (body or b"" if words[0] == "GET" else b""))
+        sock.close()
+    except (OSError, EOFError, ValueError):
+        sock.close()
+
+
 def control(windows):
     """Commands from "vnc_host.py open ..." and the like, over a socket that only this container has."""
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -1042,15 +1132,17 @@ def serve(programs):
     windows.begin()
     threading.Thread(target=control, args=(windows,), daemon=True).start()
 
-    def accept():
+    def accept(listener, serve_one):
         while True:
             try:
                 sock, _ = listener.accept()
             except OSError:
                 return
-            c = Client(windows, sock, password)
-            threading.Thread(target=c.run, daemon=True).start()
-    threading.Thread(target=accept, daemon=True).start()
+            threading.Thread(target=serve_one, args=(sock,), daemon=True).start()
+    threading.Thread(target=accept, args=(listener, lambda sock: Client(windows, sock, password).run()), daemon=True).start()
+    if web := os.environ.get("A1_WEB"):   # the folder with noVNC's files
+        pages = socket.create_server(("0.0.0.0", int(os.environ.get("A1_WEB_PORT", "8080"))))
+        threading.Thread(target=accept, args=(pages, lambda sock: browser(windows, sock, password, web)), daemon=True).start()
 
     stopping = []
     signal.signal(signal.SIGTERM, lambda *_: stopping.append(time.monotonic()))
