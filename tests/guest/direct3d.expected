@@ -1,4 +1,6 @@
 Direct3D 12: client area 320x240
+  timestamps 200 ms apart: that far
+  calibration: at the time of the call, the timestamps go on from it
   30 frames; read back ff0080ff ffff0000 ff00ff00
   pixel 80,60 is 0080ff
   pixel 240,60 is ff0000
