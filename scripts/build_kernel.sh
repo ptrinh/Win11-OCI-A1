@@ -16,6 +16,6 @@ esac
 cmake -S "$ROOT/kernel" -B "$OUT" -G Ninja \
   -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
   -DANDROID_ABI=$ABI -DANDROID_PLATFORM=android-29 \
-  -DCMAKE_BUILD_TYPE="${BUILD_TYPE:-Release}" >/dev/null
+  -DCMAKE_BUILD_TYPE="${BUILD_TYPE:-Release}" -DPOCKETNT_CPU="${POCKETNT_CPU:-}" >/dev/null
 cmake --build "$OUT"
 echo "[kernel]" $(ls "$OUT"/pocketnt "$OUT"/pnt{gpu,vk,sound,setup} 2>/dev/null)

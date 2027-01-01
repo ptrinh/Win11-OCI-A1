@@ -17,6 +17,11 @@ endif()
 target_compile_options(pocketnt PRIVATE
   -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -fno-rtti)
 target_link_options(pocketnt PRIVATE -Wl,-z,noexecstack -Wl,--image-base=0x1F00000000)
+# For one kind of computer: code for its processor alone (POCKETNT_CPU, as for -mcpu), optimized across files.
+if(POCKETNT_CPU)
+  target_compile_options(pocketnt PRIVATE -mcpu=${POCKETNT_CPU} -mno-outline-atomics -flto=thin)
+  target_link_options(pocketnt PRIVATE -mcpu=${POCKETNT_CPU} -flto=thin)
+endif()
 if (NOT POCKETNT_FORCE_DYNAMIC)
   # Static, so the only host code the seccomp filter lets through is this binary and the vDSO.
   # Far from where programs are: those that cannot be moved are for 0x400000, where static programs are too.

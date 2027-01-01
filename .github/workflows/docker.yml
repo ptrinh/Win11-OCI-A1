@@ -85,7 +85,7 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
           pip list 2>/dev/null | grep -i ziglang
       - name: The kernel for ARM64
-        run: ./scripts/build_kernel.sh
+        run: POCKETNT_CPU=neoverse-n1 ./scripts/build_kernel.sh
       - name: The kernel for x64
         run: CPU=x64 ./scripts/build_kernel.sh
       - name: The shell and the drivers that go into Windows
