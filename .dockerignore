@@ -1,5 +1,7 @@
-# The image is built from docker/, the licence files and PocketNT's release archive, which the Dockerfile downloads.
+# The image is built from docker/, the licence files, and the archive of the kernel layer: the one that the workflow
+# built from this repository and put into dist/, or upstream's release, which the Dockerfile then downloads.
 *
 !docker
+!dist
 !LICENSE
 !ADDITIONAL-TERMS.md
