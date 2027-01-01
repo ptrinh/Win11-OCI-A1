@@ -6,8 +6,8 @@
 # Windows from Microsoft into the volume, after the user has accepted Microsoft's terms.
 FROM ubuntu:24.04
 
-ARG POCKETNT_VERSION=0.5.7
-ARG POCKETNT_SHA256=cdf58a2c0e13b778c73c22467884c19bf75a4b6aeb8f3e011b2f7b5995bff897
+ARG POCKETNT_VERSION=0.6.0
+ARG POCKETNT_SHA256=477afc4b3728c28fb96ee5b988e33468841cb57171487fb744e5656d71f5c813
 
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         ca-certificates curl gawk procps python3 python3-numpy \
