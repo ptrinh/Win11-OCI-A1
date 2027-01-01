@@ -89,6 +89,7 @@ if command -v zig >/dev/null; then
     guest suspend -luser32
     guest keys -luser32
     guest layouts -luser32
+    guest substitute -luser32
     guest langswitch -luser32
     guest pictures -luser32 -lgdi32
     guest pressed -luser32
@@ -303,6 +304,7 @@ for n in "${names[@]}"; do
         [[ $n == powersettings || $n == typing ]] && env+=" POCKETNT_INPUT=rootfs/t/input.txt"
         [ "$n" = langswitch ] && env+=" POCKETNT_KEYBOARD=00000409,00000419 POCKETNT_KEYBOARD_EXTRA=00000409,0000040D,0002040D POCKETNT_CTRL_SHIFT_LAYOUT=1 POCKETNT_INPUT=rootfs/t/input.txt"
         [ "$n" = crashlog ] && env+=" POCKETNT_VERSION=0.6.0 POCKETNT_CRASHES=$PNT_DIR/rootfs/t/crashes.txt" && adb shell "rm -f $PNT_DIR/rootfs/t/crashes.txt" </dev/null
+        [ "$n" = substitute ] && env+=" POCKETNT_KEYBOARD=00000409,0000042a=00000409"
         [ "$n" = direction ] && env+=" POCKETNT_KEYBOARD=00000409,0000040D,0002040D POCKETNT_INPUT=rootfs/t/input.txt"
         [ "$n" = networks ] && env+=" POCKETNT_INPUT=$PNT_DIR/rootfs/t/net.in" && adb shell ": > $PNT_DIR/rootfs/t/net.in" </dev/null
         [ "$n" = barscale ] && env+=" POCKETNT_DPI=96 POCKETNT_SCREEN_SIZE=1280x800 POCKETNT_INPUT=$PNT_DIR/rootfs/t/bar.in" && adb shell ": > $PNT_DIR/rootfs/t/bar.in" </dev/null

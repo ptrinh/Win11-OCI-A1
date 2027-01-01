@@ -117,11 +117,32 @@ std::shared_ptr<RegNode> preload_key() {
     return nullptr;
 }
 
-void add_layout(Layouts& l, u32 klid) {
+// The layout that stands in for one of the preload list: "Substitutes", next to it, names it. A language whose input method
+// composes its letters from those of another keyboard is installed so: Vietnamese (0000042a) with the US keyboard (00000409).
+u32 substitute_of(u32 klid) {
+    char name[9];
+    std::snprintf(name, sizeof name, "%08x", klid);
+    for (const char16_t* path : {u"\\REGISTRY\\USER\\S-1-5-21-1385281523-3014575127-2380912836-1000\\Keyboard Layout\\Substitutes",
+                                 u"\\REGISTRY\\USER\\.DEFAULT\\Keyboard Layout\\Substitutes"}) {
+        std::shared_ptr<RegNode> n;
+        if (!nt_success(reg_open(path, false, n)) || !n) continue;
+        return parse_hex(reg_string(*n, widen(name)));
+    }
+    return 0;
+}
+
+// keys: the layout whose keys it has, if that is another one. The handle then has the language of the first and the number
+// of the second, as Windows makes it: 0x0409042A types as the US keyboard does, and is Vietnamese.
+void add_layout(Layouts& l, u32 klid, u32 keys = 0) {
     if (!klid || l.count == kMaxLayouts) return;
     for (u32 i = 0; i < l.count; ++i)
         if (l.at[i].klid == klid) return;
-    const LayoutEntry e = entry_for_klid(klid);
+    LayoutEntry e = entry_for_klid(keys ? keys : klid);
+    if (keys && keys != klid) {
+        if (!e.id) e.id = static_cast<u16>(keys);
+        e.lang = static_cast<u16>(klid);
+        e.klid = klid;
+    }
     if (e.file[0]) l.at[l.count++] = e;
 }
 
@@ -132,7 +153,9 @@ void add_from_env(Layouts& l, const char* name) {
     for (size_t start = 0; start < list.size();) {
         while (start < list.size() && list[start] == u' ') ++start;
         const size_t end = list.find(u',', start);
-        add_layout(l, parse_hex(list.substr(start, end - start)));
+        const std::u16string one = list.substr(start, end - start);
+        const size_t keys = one.find(u'=');  // 0000042a=00000409: with the keys of the second
+        add_layout(l, parse_hex(one.substr(0, keys)), keys == std::u16string::npos ? 0 : parse_hex(one.substr(keys + 1)));
         if (end == std::u16string::npos) break;
         start = end + 1;
     }
@@ -290,8 +313,10 @@ void layouts_init() {
         add_from_env(l, "POCKETNT_KEYBOARD");  // tests can supply a preload list
         if (!l.count) {
             if (auto preload = preload_key())
-                for (u32 i = 1; i <= 64; ++i)
-                    add_layout(l, parse_hex(reg_string(*preload, widen(std::to_string(i)))));
+                for (u32 i = 1; i <= 64; ++i) {
+                    const u32 klid = parse_hex(reg_string(*preload, widen(std::to_string(i))));
+                    add_layout(l, klid, klid ? substitute_of(klid) : 0);
+                }
         }
         if (!l.count) l.at[l.count++] = installed_entry();
         add_from_env(l, "POCKETNT_KEYBOARD_EXTRA");

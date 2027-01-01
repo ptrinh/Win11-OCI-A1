@@ -209,6 +209,7 @@ those tests. Most are scripts. The programs among them are in `tests/guest/src`:
 | `pace`, `pace_gpu` | Programs that present with a sync interval, in a window and to DirectComposition, draw as many frames as the display shows, and slower ones no fewer than they can: with WARP, and with the GPU |
 | `signed` | Windows' own files are signed: their catalogs, and the database that finds the right one |
 | `layouts` | What the keys of 15 keyboard layouts type, with Shift, AltGr, Caps Lock and accents |
+| `substitute` | A language that is installed with the keys of another layout (`Keyboard Layout\Substitutes`), as Vietnamese with an input method is: its handle has both, and its keys type what the other layout's do |
 | `direction` | With the Ctrl+Shift switch off, editors receive distinct left and right Shift scan codes and key states with Ctrl, and the keyboard stays the same |
 | `langswitch` | Alt+Shift changes the keyboard language and Ctrl+Right Shift / Ctrl+Left Shift go to the next / previous keyboard. The focused window hears `WM_INPUTLANGCHANGE` |
 | `modes` | Screens of another size: the list, and going there and back through GDI, DirectDraw, Direct3D 9 (32 and 16 bits) and DXGI |
