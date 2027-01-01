@@ -4,8 +4,12 @@ using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 
 static class OldHandler {
+    [DllImport("kernel32.dll")]
+    static extern uint SetErrorMode(uint mode);
+
     static void Start(string name, byte[] content) {
         File.WriteAllBytes(name, content);
         try {
@@ -20,6 +24,7 @@ static class OldHandler {
     }
 
     static void Main() {
+        SetErrorMode(1);  // SEM_FAILCRITICALERRORS: on x64, Windows says in a window that it runs no 16-bit programs
         var dos = new byte[0x40];
         dos[0] = (byte)'M'; dos[1] = (byte)'Z';
         var windows = new byte[0x200];

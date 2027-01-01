@@ -11,6 +11,8 @@ static class OldImages {
     static extern uint NtCreateSection(out IntPtr section, uint access, IntPtr attributes, IntPtr size, uint protect, uint kind, SafeFileHandle file);
     [DllImport("ntdll.dll")]
     static extern uint NtClose(IntPtr handle);
+    [DllImport("kernel32.dll")]
+    static extern uint SetErrorMode(uint mode);
 
     static byte[] Mz(int relocations, int next, int size) {
         var b = new byte[size];
@@ -50,6 +52,7 @@ static class OldImages {
     }
 
     static void Main() {
+        SetErrorMode(1);  // SEM_FAILCRITICALERRORS: on x64, Windows says in a window that it runs no 16-bit programs
         Try("dos.exe", Mz(0x1C, 0, 0x60));
         Try("dosnew.exe", Mz(0x40, 0, 0x60));
         Try("dosfar.exe", Mz(0x40, 0x4000, 0x60));
