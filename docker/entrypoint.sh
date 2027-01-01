@@ -163,7 +163,8 @@ cat >$web/index.html <<EOF
 <!doctype html><meta charset="utf-8"><title>Win11-OCI-A1</title>
 <meta http-equiv="refresh" content="0; url=vnc.html?autoconnect=1&reconnect=1&resize=$A1_RESIZE&compression=$A1_VNC_COMPRESSION&quality=$A1_VNC_QUALITY">
 EOF
-websockify --web $web 8080 127.0.0.1:5900 >/tmp/websockify.log 2>&1 &
+if [ "$A1_VIEWER" = direct ]; then export A1_WEB=$web   # docker/vnc_host.py serves it
+else websockify --web $web 8080 127.0.0.1:5900 >/tmp/websockify.log 2>&1 & fi
 version=$($HERE/pocketnt-desktop --version 2>/dev/null | cut -d' ' -f2)
 say "PocketNT $version, A1_VIEWER=$A1_VIEWER, ${A1_RESOLUTION} at ${A1_FPS} frames a second, renderer $A1_RENDERER, services off: ${POCKETNT_SERVICES:-none}"
 say "browser: http://127.0.0.1:8080/  VNC: port 5900  (publish both on the host's loopback only)"
