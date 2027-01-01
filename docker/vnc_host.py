@@ -366,7 +366,7 @@ class Windows:
         if not self.s:
             raise SystemExit("Windows does not answer: " + log + " has the kernel's log.")
         threading.Thread(target=self.follow, daemon=True).start()
-        self.say(f"z {self.want[0]} {self.want[1]} 96")
+        self.say(f"z {self.want[0]} {self.want[1]} {self.dpi}")
         self.say("g")
         self.run(["pntshell.exe"])
 
@@ -400,7 +400,7 @@ class Windows:
         if not self.idle_hide or now == self.seen or not self.there:
             return
         self.seen = now
-        self.say(f"z {self.want[0]} {self.want[1]} 96" if now else "z 0 0")
+        self.say(f"z {self.want[0]} {self.want[1]} {self.dpi}" if now else "z 0 0")
         if now:
             self.say("g")
 
