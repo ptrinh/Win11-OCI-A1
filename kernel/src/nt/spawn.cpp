@@ -351,8 +351,11 @@ NTSYS(NtCreateUserProcess) {
     NTSTATUS s;
     auto sec = open_image_section(image_nt, s);
     if (!sec) {
-        // STATUS_INVALID_IMAGE_NOT_MZ: a file that is no program. CreateProcess then looks whether it is one for cmd.exe.
-        set_create_state(ci, s == 0xC000012F                  ? PsCreateFailOnSectionCreate
+        // A file that is no program for Windows NT. CreateProcess then looks whether it is one for cmd.exe, and has its own answers for
+        // programs for MS-DOS and 16-bit Windows.
+        const bool no_section = s == st::INVALID_IMAGE_NOT_MZ || s == st::INVALID_IMAGE_PROTECT || s == st::INVALID_IMAGE_WIN_16 ||
+                                s == st::INVALID_FILE_FOR_SECTION;
+        set_create_state(ci, no_section                      ? PsCreateFailOnSectionCreate
                              : s == st::INVALID_IMAGE_FORMAT ? PsCreateFailExeFormat
                                                              : PsCreateFailOnFileOpen);
         if (ci && s != st::INVALID_IMAGE_FORMAT) *gp<u64>(ci + 0x10) = 0;  // FileHandle

@@ -1236,6 +1236,8 @@ static const char* hard_error_name(u32 code) {
     case 0xC0000138u: return "STATUS_ORDINAL_NOT_FOUND";
     case 0xC000007Bu: return "STATUS_INVALID_IMAGE_FORMAT";
     case 0xC000012Fu: return "STATUS_INVALID_IMAGE_NOT_MZ";
+    case 0xC0000130u: return "STATUS_INVALID_IMAGE_PROTECT";
+    case 0xC0000131u: return "STATUS_INVALID_IMAGE_WIN_16";
     case 0xC0000005u: return "STATUS_ACCESS_VIOLATION";
     case 0xC0000144u:
     case 0xD0000144u: return "STATUS_UNHANDLED_EXCEPTION";
