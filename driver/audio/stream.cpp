@@ -28,6 +28,9 @@ bool Format::parse(const WAVEFORMATEX* f) {
     return channels >= 1 && channels <= 16 && f->nBlockAlign == align && rate >= 1000 && rate <= 768000;
 }
 
+// From this on, in times full scale, a value is no sound to Windows, whatever the volume.
+constexpr float kAbsurd = 128;
+
 static float sample(const BYTE* p, WORD bits, bool real) {
     switch (bits) {
         case 8: return (p[0] - 128) / 128.0f;
@@ -254,6 +257,14 @@ void Stream::write(const BYTE* data, UINT32 frames) {
     AcquireSRWLockExclusive(&lock_);
     decoded_.assign(frames, Frame{});
     if (data) format_.decode(data, frames, decoded_.data());
+    // As in Windows, 10 ms of a stream are silent if a value in them is absurd. LINE hands over such in some of its calls until they are
+    // answered; cut to what a speaker can play, it is the loudest noise there is.
+    auto absurd = [](const Frame& f) { return !(fabsf(f.left) < kAbsurd && fabsf(f.right) < kAbsurd); };  // or not a number
+    const size_t period = format_.rate / 100;
+    for (size_t at = 0; at < frames; at += period) {
+        const auto from = decoded_.begin() + at, to = from + std::min<size_t>(period, frames - at);
+        if (std::any_of(from, to, absurd)) std::fill(from, to, Frame{});
+    }
     ready_.clear();
     resampler_.run(decoded_.data(), frames, ready_);
     size_t off = 0;
