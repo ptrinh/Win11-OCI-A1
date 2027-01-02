@@ -270,7 +270,8 @@ until the old one is removed. The file cannot be changed: a new base is a new fi
    the inode number and the change time of the file it was made from are still the same
    (`same_origin` in `kernel/src/image.cpp`), and in the new file system they are not. So **each machine
    makes its images again in its own layer**, uncompressed, which took 279 MB for a desktop alone when it
-   was measured for another change. From about ten machines on, that is more than the compression saves.
+   was measured for another change. The file is 5.1 GB smaller than the base with its images, so
+   from about 18 machines on nothing is saved.
 
 2. Have Docker mount it, and keep it mounted. A volume is only mounted while a container has it.
 
