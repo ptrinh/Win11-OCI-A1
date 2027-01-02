@@ -1,0 +1,19 @@
+ opened: 70x50, format 87
+  the second sees ff0000ff ff00ff00 ff0000ff ff00ff00
+  the first sees ff102030 ff405060 ff102030 ff405060
+  the second sees ffaabbc0 ffddeef0 ffaabbc0 ffddeef0
+  the first sees ff102031 ff405061 ff102031 ff405061
+  the second sees ffaabbc1 ffddeef1 ffaabbc1 ffddeef1
+  the first sees ff102032 ff405062 ff102032 ff405062
+ opened: 70x50, format 103
+  the second sees 000000ff 0000ff00 000000ff 0000ff00
+  the first sees 00102030 00405060 00102030 00405060
+  the second sees 00aabbc0 00ddeef0 00aabbc0 00ddeef0
+  the first sees 00102031 00405061 00102031 00405061
+  the second sees 00aabbc1 00ddeef1 00aabbc1 00ddeef1
+  the first sees 00102032 00405062 00102032 00405062
+ the second has it: 00000000
+ the first does not get it: 00000102, waited as long as it said: 1
+ the second has ended with 7, and its mutex is: 00000080
+  the first sees ff112233 ff445566 ff112233 ff445566
+[exit 0]

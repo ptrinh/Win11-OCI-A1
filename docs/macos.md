@@ -28,9 +28,10 @@ is for you to find out. In particular, **it is not settled whether they cover us
 Unpack the archive, move `PocketNT.app` to your programs and open it. The first time it asks for the language of Windows and whether you accept Microsoft's terms, then downloads and installs Windows.
 A download that was interrupted goes on where it stopped. Windows is in `~/Library/Application Support/PocketNT/windows.img`.
 
-- **Keys.** Command and Control are both Windows' Ctrl, so ⌘C and ⌘V copy and paste. Option is Alt. The right Command key is the Windows key.
+- **Keys.** Command and Control are both Windows' Ctrl, so ⌘C and ⌘V copy and paste. The left Option key is Alt, and the right one types what
+  the keyboard has there, as AltGr does; where `@`, `[` and others need Option, both type them. The right Command key is the Windows key.
   ⌘Q, ⌘H, ⌘M and ⌃⌘F stay the Mac's. The Mac's input methods work.
-- **Clipboard.** Text goes both ways.
+- **Clipboard.** Text and pictures go both ways. Files that you copy in the Finder can be pasted in Windows, if they are on drive `Z:`.
 - **Sound.** Programs play through the Mac's speakers. The first one that records makes macOS ask whether PocketNT may use the microphone.
 - **GPU.** Direct3D 10 and 11 and OpenGL 3.3 draw with it, through Metal. `POCKETNT_GPU=0` in the environment of the app has the processor draw instead.
 - **Size.** The desktop follows the window. ⌃⌘F is for full screen.

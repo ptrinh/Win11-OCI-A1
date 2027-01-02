@@ -125,6 +125,9 @@ tiles: programs to install, the keyboard, the mouse, the display, keeping the sc
 - **App language** is for PocketNT's own menus and messages, from Android 13 on. Windows keeps the language it was installed in.
 - **Phone storage** asks Android for access and gives Windows the phone's files as drive D:. Without it, files can be opened in
   PocketNT from other apps, and handed to them with *Open in Android* and *Share with Android* in Explorer's menu.
+- **SD cards and USB drives** are drives of their own with the same access, from F: on, up to three, with Android 11 or later. A card keeps its letter.
+  One that is put in for the first time while Windows runs is there once Windows starts again; later it comes and goes by itself.
+  Close what uses a card before you take it out: Android ends programs that have files open there.
 - **Disc images** (`.iso`): open one in Explorer, and its files are in drive E:. It stays there until you choose *Eject* in the drive's menu or open
   another one. Leave the `.iso` where it is meanwhile. Protected video DVDs do not play.
 - **CD and DVD drives on USB** become drive E: with *USB optical drive* under *More* in the menu, which is there while one is connected. Windows
@@ -164,12 +167,25 @@ Start searches: type a program's name, in English or in the language of Windows.
 
 ![The Start menu](../site/static/images/start.jpg)
 
+A right click on the taskbar, or a finger kept on it, opens its menu. *Taskbar settings* there has a search box, *Icons in the middle*, a smaller
+taskbar, and says when the buttons of a program's windows become one. *Start menu rests on the taskbar* makes the Start menu touch the taskbar instead
+of floating a little above it. *Peek at desktop* shows the desktop for as long as a mouse is in the taskbar's corner. All of these start off.
+The same click on a program's button pins the program to the taskbar.
+
+The pictures of network, sound and battery open **Quick Settings**: the volume, also of each program, the brightness, the mouse and the external screen.
+What only Android may change, such as Wi-Fi and Bluetooth, opens Android's own page. The brightness is that of PocketNT only, and a tap on the sun leaves it
+to Android again. The clock opens the notifications and a calendar.
+
+The button with two windows shows all windows, and under them the **desktops**: each has windows of its own. A right click on a program's button moves it to
+another one.
+
 Windows keeps running when you leave the app. The notification leads back to it, or turns it off.
 
 ## A larger screen, a mouse, a keyboard
 
 The desktop takes the size of its window, also on another display. With a keyboard: Alt+Tab, Ctrl+Shift+Esc, and the Windows key with E,
-R, D, M, S, N, Tab and the arrows. Android may keep the Windows key for itself.
+R, D, M, S, N, A, Tab and the arrows. Windows key + Ctrl + D makes a new desktop, with Left and Right it goes to the one beside, and with F4 it closes this one.
+Android may keep the Windows key for itself.
 
 ![The window switcher](../site/static/images/switcher.jpg)
 
@@ -182,7 +198,8 @@ there, and *Help and feedback* → *When Android ends Windows*, open the right p
 1. **Android 14 and later**: *Disable child process restrictions* in the developer options takes the limit away. Those options are hidden until you tap the
    build number seven times. It is in *About phone*, on some phones in *Software information* or *Version* there.
 2. **Battery**: let PocketNT run in the background without restrictions. On Samsung's phones, also keep it out of the sleeping apps. Other makers call it
-   *Autostart* or *Background activity*.
+   *Autostart* or *Background activity*. On Huawei's and Honor's it is *App launch*: turn *Manage automatically* off for PocketNT, and turn on
+   *Auto-launch*, *Secondary launch* and *Run in background*.
 3. **Memory**: close other apps, and open fewer programs and tabs at once.
 
 On Android 12L and 13 the first one needs a computer with `adb`, once:
@@ -207,8 +224,19 @@ programs that were not made for Android. Its source is public, and every release
 - Leave Play Protect turned on: it protects you from other apps. Where it lets you, *More details* → *Install anyway* is for this app alone.
 - If it blocks PocketNT, please [tell us](https://github.com/everettjf/PocketNT/issues) with a screenshot. We have such blocks looked at by Google.
 
-What the app asks Android for: the network, notifications while Windows runs, the microphone when a program records, and all files only if you choose *Phone storage*.
+What the app asks Android for: the network, notifications while Windows runs, the microphone when a program records, the camera when a program opens one, and all files only if you choose *Phone storage*.
 Since 0.2.7 it cannot install other apps, not even its own updates.
+
+## When a browser or a virus scanner warns
+
+Some virus scanners report the APK, and a browser may then delete it after the download. PocketNT carries drivers for Windows of its own, and some scanners take
+unknown Windows files inside an app for suspicious. The reports that we have seen have general names, such as *Gen:Variant* or *ml* for machine learning, and most of
+them come from one scanner that several products use.
+
+- Take the file only from the [releases on GitHub](https://github.com/everettjf/PocketNT/releases), and compare its SHA-256 with the one that GitHub shows there. If it
+  is another one, do not install it.
+- Please [tell us](https://github.com/everettjf/PocketNT/issues) which program warned, on which device, and its exact words. We report false alarms to the makers.
+- Do not turn your virus scanner off for PocketNT. You can also build the app yourself from the source.
 
 ## New versions
 

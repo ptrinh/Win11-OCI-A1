@@ -81,6 +81,14 @@ struct LateStatus {
         at = *reinterpret_cast<const u32*>(at);
         narrow = true;
     }
+    // The same for a request that is done when its call returns, if others may hear of it before: whoever takes the packet may use the
+    // block for something else at once. wow64.dll copies its own over the program's only if it is not as it was.
+    void direct() {
+        if (!narrow && own()) pend();
+    }
+    // The program's own, also when the call is not over yet: what a routine is given, by which programs find their request. To be asked
+    // for before put(), which writes over the address.
+    u64 own() const { return g_wow && at && !narrow ? *reinterpret_cast<const u32*>(at) : at; }
     void put(NTSTATUS s, u64 info) const {
         if (!at) return;
         if (narrow) reinterpret_cast<u32*>(at)[1] = static_cast<u32>(info);
@@ -96,6 +104,15 @@ NTSTATUS new_object_path(u64 attrs, std::u16string& out);
 void ensure_namespace();  // the kernel's own directories and objects (nt/system.cpp)
 // Looks at objects as NtWaitForMultipleObjects does, without waiting: st::TIMEOUT when not signaled.
 bool resolve_wait_objects(const u64* handles, u32 n, std::vector<std::shared_ptr<Object>>& out);
+// A wait for one of these objects by a thread that waits for messages at the same time. It has its place among those who wait for them,
+// and hears of it at `seq`.
+struct MessageWait {
+    MessageWait(Call& c, const std::vector<std::shared_ptr<Object>>& objects, std::atomic<u32>* seq);
+    ~MessageWait();
+    NTSTATUS poll(Call& c, bool alertable);  // TIMEOUT: it goes on
+    NTSTATUS end(NTSTATUS other);            // it ends with this, unless it has got an object by now
+    Waiter waiter;
+};
 NTSTATUS poll_objects(Call& c, const std::vector<std::shared_ptr<Object>>& objs, bool all, bool alertable);
 // Creates the CSR shared section and API port in the object namespace.
 void csr_init();

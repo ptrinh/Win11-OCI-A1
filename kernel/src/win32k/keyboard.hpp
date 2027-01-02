@@ -13,6 +13,7 @@ struct LayoutEntry {
     u32 klid = 0;
     char16_t file[16] = {};
     u16 id = 0;
+    bool loaded = false;  // by a program while Windows runs: not of the user's preload list
 };
 
 // Reads the session's layouts once, before the first GUI thread or user server connection needs system metrics.
@@ -23,6 +24,10 @@ LayoutEntry layout_at(u32 i);
 u32 layout_default();  // KLID of the default layout
 u64 layout_handle_of(u32 klid);  // HKL
 u32 klid_from_hkl(u64 hkl);  // 0: none such
+// LoadKeyboardLayout: the layout with this number ("0000040c") joins the session's list, with the keys that the user's substitutes
+// name for it if that is wanted. hkl: what stands in for a number that Windows has no layout for. Returns its KLID, 0: none.
+u32 load_layout(const std::u16string& number, u64 hkl, bool substitute);
+bool unload_layout(u32 klid);  // one that a program loaded leaves the list
 u32 layout_charset(u32 klid);  // for WM_INPUTLANGCHANGE's wParam
 u32 layout_next_language(u32 klid);     // next layout of another language (Alt+Shift)
 u32 layout_next_same_language(u32 klid);  // next layout of the same language (Ctrl+Shift)

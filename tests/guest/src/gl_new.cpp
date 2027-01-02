@@ -166,6 +166,15 @@ static void parts() {  // of pictures, and of a program
     glDrawArrays(GL_TRIANGLES, 0, 3), look("a shader of two texts", 5, 5);
     program(kAll, "fvec3 n = vec3(0.0, 2.0, 0.0); out vec4 result; void half_of(float x, out float y) { if (x > 9.0) y = x; } void main() { vec3 n = normalize(n); float y = 1.0; half_of(1.0, y); result = vec4(n, 1.0); }");
     glDrawArrays(GL_TRIANGLES, 0, 3), look("a name that hides itself", 5, 5);
+    // A variable may be called like a function or a structure, and hides it only after its own first value.
+    clear(), program(kAll, "fout vec4 result; float edge(float x) { return x * 2.0; } void main() { float edge = edge(0.5); result = vec4(0.0, edge, 0.0, 1.0); }");
+    glDrawArrays(GL_TRIANGLES, 0, 3), look("a name that hides its function", 5, 5);
+    clear(), program(kAll, "fout vec4 result; void color(out vec4 color) { color = vec4(0.0, 1.0, 1.0, 1.0); } void main() { color(result); }");
+    glDrawArrays(GL_TRIANGLES, 0, 3), look("what a function of the same name gives out", 5, 5);
+    clear(), program(kAll, "fstruct S { float x; }; out vec4 result; void main() { S S; S.x = 1.0; result = vec4(1.0, S.x, 0.0, 1.0); }");
+    glDrawArrays(GL_TRIANGLES, 0, 3), look("a name that hides its structure", 5, 5);
+    clear(), program(kAll, "fout vec4 result; void main() { float n = 0.5, n_1 = 1.0; { float n = n * 0.5; result = vec4(n_1, n, n_1, 1.0); } }");
+    glDrawArrays(GL_TRIANGLES, 0, 3), look("another name that only looks like the hidden one", 5, 5);
     const GLuint lit = program(kAll, "funiform struct { vec4 color; float much; } light[3]; uniform struct { vec4 color; } plain; out vec4 result; void main() { result = light[2].color * light[1].much + plain.color; }");
     glUniform4f(glGetUniformLocation(lit, "light[2].color"), 1, 0, 0, 1), glUniform1f(glGetUniformLocation(lit, "light[1].much"), 0.5f);
     glUniform4f(glGetUniformLocation(lit, "plain.color"), 0, 1, 0, 0.5f);

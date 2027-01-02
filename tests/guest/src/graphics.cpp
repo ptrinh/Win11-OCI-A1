@@ -4,6 +4,7 @@
 #include <initguid.h>
 #include <asyncinfo.h>
 #include <d2d1.h>
+#include <dwmapi.h>
 #include <d3d11_1.h>
 #include <d3dcompiler.h>
 #include <dcomp.h>
@@ -23,7 +24,11 @@
 static HWND make(const char* title) {
     RECT r = {0, 0, 320, 240};
     AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, 0);
-    HWND h = CreateWindowA("graphics", title, WS_OVERLAPPEDWINDOW | WS_VISIBLE, 40, 40, r.right - r.left, r.bottom - r.top, 0, 0, 0, 0);
+    HWND h = CreateWindowA("graphics", title, WS_OVERLAPPEDWINDOW, 40, 40, r.right - r.left, r.bottom - r.top, 0, 0, 0, 0);
+    // What is on the screen is read at once: the window is not to grow there first.
+    const BOOL still = TRUE;
+    DwmSetWindowAttribute(h, DWMWA_TRANSITIONS_FORCEDISABLED, &still, sizeof still);
+    ShowWindow(h, SW_SHOW);
     GetClientRect(h, &r);
     printf("%s: client area %ldx%ld\n", title, r.right, r.bottom);
     return h;

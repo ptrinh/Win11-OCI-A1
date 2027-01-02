@@ -33,9 +33,9 @@ static bool make() {
     return vkEnumeratePhysicalDevices(g_instance, &n, nullptr) == VK_SUCCESS && n;
 }
 
-bool host_start() {
+bool host_start(bool draws) {
 #ifdef __ANDROID__
-    if (!pnt_vk_loader::init(false, pnt_vk_loader::Use::Draw)) return false;
+    if (!pnt_vk_loader::init(false, draws ? pnt_vk_loader::Use::Draw : pnt_vk_loader::Use::Ask)) return false;
     if (make()) return true;
     // One that was put in place of the phone's own does not take this GPU.
     g_instance = VK_NULL_HANDLE;
@@ -43,6 +43,13 @@ bool host_start() {
 #endif
     return make();
 }
+#ifdef __ANDROID__
+bool host_counted() { return pnt_vk_loader::counted(); }
+void host_settle(bool drew) { pnt_vk_loader::settle(drew); }
+#else
+bool host_counted() { return false; }
+void host_settle(bool) {}
+#endif
 HostCall host_call(const char* name) { return reinterpret_cast<HostCall>(vkGetInstanceProcAddr(g_instance, name)); }
 void* host_instance() { return g_instance; }
 void host_describe() {

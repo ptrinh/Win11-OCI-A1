@@ -30,9 +30,11 @@ static const unsigned char g_keys[128] = {
     int _buttons;
     double _wheel[2];
     bool _held;        // a game turns its view with the mouse, which stays where it is then
-    NSCursor* _cursor;
+    NSCursor *_cursor, *_own;  // the latter: a program's
+    int _shape;
     int _down[128];    // which key of Windows each key of the Mac is while it is down
     NSEventModifierFlags _flags;
+    bool _winKey;      // the right Command key is down
     NSEvent* _key;     // the one that the input method has now
     bool _taken;       // it has become text, or part of some
     NSRect _caret;     // in the pixels of Windows
@@ -47,7 +49,7 @@ static const unsigned char g_keys[128] = {
     _metal.device = _gpu, _metal.pixelFormat = MTLPixelFormatBGRA8Unorm, _metal.opaque = YES, _metal.framebufferOnly = NO;
     _metal.contentsGravity = kCAGravityTopLeft, _metal.backgroundColor = NSColor.blackColor.CGColor;
     self.layer = _metal, self.wantsLayer = YES;
-    _cursor = NSCursor.arrowCursor, _seen = true;
+    _cursor = NSCursor.arrowCursor, _shape = 32512, _seen = true;
     [self fit];
     return self;
 }
@@ -166,6 +168,21 @@ static NSCursor* cursor_of(int shape) {
         default: return NSCursor.arrowCursor;
     }
 }
+// One that a program brings itself: which of its pixels points, how many of them 32 points are, its width and height, and each as AARRGGBB.
+static NSCursor* own_cursor(const char* s) {
+    int x, y, unit, w, h, at = 0;
+    if (sscanf(s, "r %d %d %d %d %d %n", &x, &y, &unit, &w, &h, &at) != 5 || unit < 1 || w < 1 || h < 1 || w > 256 || h > 256 || strlen(s + at) != (size_t)w * h * 8) return nil;
+    NSBitmapImageRep* b = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
+        colorSpaceName:NSDeviceRGBColorSpace bitmapFormat:NSBitmapFormatAlphaFirst | NSBitmapFormatAlphaNonpremultiplied bytesPerRow:w * 4 bitsPerPixel:32];
+    s += at;
+    for (int i = 0; i < w * h * 4; i++) b.bitmapData[i] = (unsigned char)(digittoint(s[2 * i]) << 4 | digittoint(s[2 * i + 1]));
+    const double scale = unit / 32.0;
+    b.size = NSMakeSize(w / scale, h / scale);
+    NSImage* image = [[NSImage alloc] initWithSize:b.size];
+    [image addRepresentation:b];
+    return [[NSCursor alloc] initWithImage:image hotSpot:NSMakePoint(x / scale, y / scale)];
+}
+- (NSCursor*)pointer { return _cursor; }
 - (void)resetCursorRects { [self addCursorRect:self.bounds cursor:_cursor]; }
 - (void)hold:(bool)held {
     if (held == _held) return;
@@ -175,8 +192,11 @@ static NSCursor* cursor_of(int shape) {
 - (bool)says:(NSString*)line {
     int x, y, w, h;
     const char* s = line.UTF8String;
-    if (sscanf(s, "q %d", &x) == 1) {
-        _cursor = cursor_of(x);
+    const bool own = s[0] == 'r' && s[1] == ' ';
+    if (own || sscanf(s, "q %d", &x) == 1) {
+        if (own) _own = own_cursor(s);
+        else _shape = x;
+        _cursor = _shape == 1 && _own ? _own : cursor_of(_shape);
         [self.window invalidateCursorRectsForView:self];
     } else if (sscanf(s, "m %d", &x) == 1) {
         [self hold:x && self.window.keyWindow];
@@ -214,8 +234,15 @@ static NSCursor* cursor_of(int shape) {
 - (void)mouseUp:(NSEvent*)e { [self button:1 down:false of:e]; }
 - (void)rightMouseDown:(NSEvent*)e { [self button:2 down:true of:e]; }
 - (void)rightMouseUp:(NSEvent*)e { [self button:2 down:false of:e]; }
-- (void)otherMouseDown:(NSEvent*)e { if (e.buttonNumber == 2) [self button:4 down:true of:e]; }
-- (void)otherMouseUp:(NSEvent*)e { if (e.buttonNumber == 2) [self button:4 down:false of:e]; }
+// The middle one, and those at the side, which lead back and forward.
+- (void)otherMouseDown:(NSEvent*)e { if (e.buttonNumber >= 2 && e.buttonNumber <= 4) [self button:1 << e.buttonNumber down:true of:e]; }
+- (void)otherMouseUp:(NSEvent*)e { if (e.buttonNumber >= 2 && e.buttonNumber <= 4) [self button:1 << e.buttonNumber down:false of:e]; }
+// What the software of some mice, and a touchpad, make of back and forward.
+- (void)swipeWithEvent:(NSEvent*)e {
+    if (!e.deltaX) return;
+    const int b = e.deltaX > 0 ? 8 : 16;
+    [self button:b down:true of:e], [self button:b down:false of:e];
+}
 - (void)scrollWheel:(NSEvent*)e {
     // A notch of a wheel is 120 for Windows. A touchpad says how many points the page is to move, of which a notch is about 48.
     const double unit = e.hasPreciseScrollingDeltas ? 2.5 : 120, by[2] = {e.scrollingDeltaY * unit, -e.scrollingDeltaX * unit};
@@ -240,7 +267,7 @@ static int key_of(NSEvent* e) {
 - (void)strike:(NSEvent*)e with:(unichar)c {
     if (e.keyCode >= 128) return;
     const int k = _down[e.keyCode] ?: key_of(e);
-    if (!k) return;
+    if (!k) return c ? [self type:[NSString stringWithCharacters:&c length:1]] : (void)0;  // keys that only other keyboards have, as those of Japan
     _down[e.keyCode] = k;
     [_session send:c ? [NSString stringWithFormat:@"k %d 1 %d", k, c] : [NSString stringWithFormat:@"k %d 1", k]];
 }
@@ -254,20 +281,43 @@ static bool plain_layout(void) {
     if (s) CFRelease(s);
     return plain;
 }
+static unichar layout_has(const UCKeyboardLayout* l, int key, UInt32 modifiers) {
+    UInt32 dead = 0;
+    UniChar c[4];
+    UniCharCount n = 0;
+    return UCKeyTranslate(l, (UInt16)key, kUCKeyActionDown, modifiers, LMGetKbdType(), kUCKeyTranslateNoDeadKeysMask, &dead, 4, &n, c) == noErr && n == 1 ? c[0] : 0;
+}
+// The right Option key types what the layout has there, as AltGr does. The left one is Alt, for the menus of Windows, unless it is the
+// only way to a character that programs need: @ [ ] { } | \ ~ and others on most keyboards outside of America.
+static bool option_types(NSEvent* e) {
+    enum { SHIFTED = shiftKey >> 8, OPTION = optionKey >> 8 };
+    if (e.modifierFlags & NX_DEVICERALTKEYMASK) return true;
+    TISInputSourceRef s = TISCopyCurrentKeyboardLayoutInputSource();
+    CFDataRef d = s ? TISGetInputSourceProperty(s, kTISPropertyUnicodeKeyLayoutData) : NULL;
+    bool only = false;
+    if (d) {
+        const UCKeyboardLayout* l = (const UCKeyboardLayout*)CFDataGetBytePtr(d);
+        const unichar c = layout_has(l, e.keyCode, OPTION | (e.modifierFlags & NSEventModifierFlagShift ? SHIFTED : 0));
+        only = c > 32 && c < 127;
+        for (int k = 0; only && k <= 50; k++) only = layout_has(l, k, 0) != c && layout_has(l, k, SHIFTED) != c;
+    }
+    if (s) CFRelease(s);
+    return only;
+}
+// Text, for which Alt is not down. Alone it would have been for the menu bar; "k 0 1" says that it was not.
+- (void)type:(NSString*)s {
+    if (_flags & NSEventModifierFlagOption) [_session send:@"k 0 1"], [self press:ALT down:false];
+    [_session send:[@"t " stringByAppendingString:s]];
+}
 - (void)keyDown:(NSEvent*)e {
     [NSCursor setHiddenUntilMouseMoves:YES];
     const NSEventModifierFlags m = e.modifierFlags;
     const unichar c = e.characters.length == 1 ? [e.characters characterAtIndex:0] : 0;
-    const bool types = c >= 32 && c < 0xF700 && c != 127, dead = !e.characters.length;
+    const bool types = c >= 32 && c < 0xF700 && c != 127, dead = !e.characters.length, option = m & NSEventModifierFlagOption;
     if (m & (NSEventModifierFlagControl | NSEventModifierFlagCommand)) return [self strike:e with:0];
-    // Alt with a letter is for the menus of Windows, unless the layout has a character there that it has nowhere else.
-    if (!_marked && !dead && plain_layout()) {
-        const bool option = m & NSEventModifierFlagOption;
-        if (option && types && c > 127) {
-            [self press:ALT down:false];
-            return [_session send:[@"t " stringByAppendingString:e.characters]];
-        }
-        return [self strike:e with:types && !option ? c : 0];
+    if (!_marked && plain_layout()) {
+        if (option && !option_types(e)) return [self strike:e with:0];
+        if (!dead) return option && types ? [self type:e.characters] : [self strike:e with:types ? c : 0];
     }
     // The input method decides what becomes of it. What it does not want comes back in doCommandBySelector:.
     _key = e, _taken = false;
@@ -290,8 +340,8 @@ static bool plain_layout(void) {
 - (void)flagsChanged:(NSEvent*)e {
     if (e.keyCode == 57) return [self press:CAPS down:true], [self press:CAPS down:false];
     if (e.keyCode == 54) {  // the right Command key is the one with Windows' sign
-        [self press:START down:(e.modifierFlags & NX_DEVICERCMDKEYMASK) != 0];
-        return;
+        _winKey = e.modifierFlags & NX_DEVICERCMDKEYMASK;
+        return [self press:START down:_winKey];
     }
     const NSEventModifierFlags now = e.modifierFlags & NX_DEVICERCMDKEYMASK && !(e.modifierFlags & NX_DEVICELCMDKEYMASK) ? e.modifierFlags & ~NSEventModifierFlagCommand : e.modifierFlags;
     for (int i = 0; i < 3; i++)
@@ -299,7 +349,9 @@ static bool plain_layout(void) {
     _flags = now;
 }
 - (void)letGo {
+    [_session send:@"k 0 1"];  // neither Start nor a menu bar: it was for the Mac
     for (int i = 0; i < 128; i++) if (_down[i]) [self press:_down[i] down:false], _down[i] = 0;
+    if (_winKey) [self press:START down:false], _winKey = false;
     for (int i = 0; i < 3; i++) if (_flags & g_modifiers[i].flag) [self press:g_modifiers[i].key down:false];
     _flags = 0;
     [self hold:false];
@@ -335,17 +387,19 @@ static bool plain_layout(void) {
     const bool same = _key && !_marked && s.length == 1 && [s isEqual:_key.characters];
     [self unmarkText];
     _taken = true;
-    if (same) return [self strike:_key with:[s characterAtIndex:0]];  // nothing has changed it: programs may want the key itself
+    if (same && !(_key.modifierFlags & NSEventModifierFlagOption)) return [self strike:_key with:[s characterAtIndex:0]];  // nothing has changed it: programs may want the key itself
+    if (same && !option_types(_key)) return [self strike:_key with:0];
     NSArray* lines = [s componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet];
     for (NSUInteger i = 0; i < lines.count; i++) {
         if (i) [self press:0x0D down:true], [self press:0x0D down:false];
-        if ([lines[i] length]) [_session send:[@"t " stringByAppendingString:lines[i]]];
+        if ([lines[i] length]) [self type:lines[i]];
     }
 }
 - (void)doCommandBySelector:(SEL)s { if (_key && !_taken) [self strike:_key with:0]; }
 - (void)setMarkedText:(id)text selectedRange:(NSRange)a replacementRange:(NSRange)b {
     NSString* s = [text isKindOfClass:NSAttributedString.class] ? [text string] : text;
     _marked = s.length ? s : nil, _taken = true;
+    if (_flags & NSEventModifierFlagOption) [_session send:@"k 0 1"];  // as in type:
     [self showMarked];
 }
 - (void)unmarkText { _marked = nil, [self showMarked]; }

@@ -1,0 +1,13 @@
+manufacturing size: 1
+empty profile and untouched tail: 1
+zero length with no buffer: 1
+optional return length: 1
+four byte alignment: 1
+misaligned short output: 1
+null short and full output: 1
+invalid length output: 1
+unaligned return length: 1
+aliased return length: 1
+full declared output range: 1
+extended query is a different entry point: 1
+[exit 0]

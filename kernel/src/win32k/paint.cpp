@@ -11,6 +11,11 @@
 
 namespace pn::win32k {
 
+Rects window_extent(Window* w) {
+    if (!w->has_shape) return {w->rect()};
+    return intersect_with(shifted(Rects(w->shape.begin(), w->shape.end()), w->rect().left, w->rect().top), w->rect());
+}
+
 Rects visible_region(Window* w, bool whole, bool clip_children, bool clip_siblings) {
     Rects v;
     if (!w || !really_visible(w)) return v;
@@ -19,15 +24,21 @@ Rects visible_region(Window* w, bool whole, bool clip_children, bool clip_siblin
     for (Window* p = w->parent(); p && p != desk; p = p->parent()) r = intersect(r, p->client());
     if (r.empty()) return v;
     v.push_back(r);
+    // The shape of a top-level window counts where the screen is put together.
+    for (Window* p = w; p && p != desk && !p->top_level(); p = p->parent())
+        if (p->has_shape) v = intersect_all(v, window_extent(p));
+    auto cover = [&](Window* k) {
+        for (const Rect& c : window_extent(k)) subtract(v, c);
+    };
     auto shown = [](Window* k) { return k->visible() && !k->destroying && !(k->exstyle() & WS_EX_TRANSPARENT) && !k->layer(); };
     if (clip_children)
         for (Window* k = w->first_child(); k; k = k->next())
-            if (shown(k)) subtract(v, k->rect());
+            if (shown(k)) cover(k);
     // Siblings above it, and above the windows it is in. A top-level window has its own surface, and so has a layer.
     for (Window* k = w; !k->layer() && k->parent() && k->parent() != desk; k = k->parent()) {
         if (!(k->style() & WS_CLIPSIBLINGS) || (k == w && !clip_siblings)) continue;
         for (Window* o = k->prev(); o; o = o->prev())
-            if (shown(o)) subtract(v, o->rect());
+            if (shown(o)) cover(o);
     }
     return v;
 }
@@ -39,6 +50,8 @@ void damage(const Rect& r0) {
     bool first = s.dirty.empty();
     s.dirty = unite(s.dirty, r);
     if (first) s.ev.notify_all();
+    ++s.changes;
+    if (now_ms() < s.captured_until) s.captured.notify_all();
 }
 
 Rect shadow_bounds(Rect r) {
@@ -262,6 +275,16 @@ void redraw_title(Window* w) {
     for (const Rect& g : glass_region(w)) invalidate(w, &g, false, false);
 }
 
+// The fixed DirectUI wizard host draws the icon and title beside its Back
+// button. Keep the non-client strip for moving and closing the window.
+bool Window::wizard_caption() const {
+    const u32 mask = WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_MINIMIZE;
+    if ((style() & mask) != (WS_POPUP | WS_CAPTION | WS_SYSMENU) || !cls || cls->name != u"NativeHWNDHost") return false;
+    for (Window* k = first_child(); k; k = k->next())
+        if (k->cls && k->cls->name == u"DirectUIHWND") return true;
+    return false;
+}
+
 void draw_frame(Window* w) {
     if (!w || w == desktop() || w->dead || !really_visible(w)) return;
     const Rect r = w->rect(), cl = in_frame(w, w->client());  // laid out from the left; the painter turns it if need be
@@ -293,16 +316,17 @@ void draw_frame(Window* w) {
     if ((style & WS_CAPTION) == WS_CAPTION) {
         // Include the top sizing margin in the visible title bar. The menu
         // and client still start at their original positions.
-        const bool floating = top && !(style & (WS_MINIMIZE | WS_MAXIMIZE)) && !w->view_w && !w->layered && !w->has_shape;
+        const bool floating = top && !(style & (WS_MINIMIZE | WS_MAXIMIZE)) && !w->view_w && w->opaque_frame() && !w->has_shape;
         const i32 cap_top = floating ? r.top + 1 : y0;
         Rect cap{x0, cap_top, x1, (style & WS_MINIMIZE) ? y1 : y0 + dp(23)};
         bool small = (ex & WS_EX_TOOLWINDOW) != 0;
-        p.fill(cap, w->dark ? (active ? 0x202020 : 0x2B2B2B) : floating ? (active ? 0xF3F4F6 : 0xF7F7F7) : 0xFFFFFF);
+        const bool wizard = w->wizard_caption();
+        p.fill(cap, wizard ? face : w->dark ? (active ? 0x202020 : 0x2B2B2B) : floating ? (active ? 0xF3F4F6 : 0xF7F7F7) : 0xFFFFFF);
         const i32 content_y = y0 - (y0 - cap_top + 1) / 2;
         i32 bx = x1, tx = x0 + dp(8);
         u32 ink = !active ? 0x808080 : w->dark ? 0xFFFFFF : 0x000000;
         if (style & WS_SYSMENU) {
-            if (!small && !(ex & WS_EX_DLGMODALFRAME)) {
+            if (!wizard && !small && !(ex & WS_EX_DLGMODALFRAME)) {
                 u64 icon = w->icon_small ? w->icon_small : w->icon ? w->icon : w->cls->icon_small ? w->cls->icon_small : w->cls->icon;
                 const i32 icon_x = x0 + dp(floating ? 8 : 6);
                 Rect ir = offset(p.place(Rect{icon_x, content_y + dp(3), icon_x + dp(16), content_y + dp(19)}), -p.d.top_x, -p.d.top_y);
@@ -317,7 +341,7 @@ void draw_frame(Window* w) {
         // Segoe UI is drawn from its ascent. Its visible ink sits about one DIP
         // below centre; shift the text, not the caption or its hit targets.
         const i32 text_y = content_y + dp(floating ? 3 : 4);
-        p.text(Rect{tx, cap_top, bx - dp(4), cap.bottom}, tx, text_y, w->title(), ink);
+        if (!wizard) p.text(Rect{tx, cap_top, bx - dp(4), cap.bottom}, tx, text_y, w->title(), ink);
         y0 += dp(23);
     }
     if (style & WS_MINIMIZE) return;
@@ -492,6 +516,26 @@ static void put_back(const KeptFrame& f) {
     damage(at);
 }
 
+// What is in w and the windows in it within `at`, whatever covers it, into `to`: as the programs painted it, white where nobody has yet.
+// With `whole`, also what swap chains and DirectComposition show there. False: it has no picture.
+bool window_picture(Window* w, const Rect& at, u32* to, bool whole) {
+    std::fill_n(to, size_t(at.width()) * at.height(), 0u);
+    Window* t = w->canvas();
+    const Rect o = t->rect();
+    const Rect has = (really_visible(w) || (w == t && w->layered)) && t->surf ? intersect(at, Rect{o.left, o.top, o.left + t->surf_w, o.top + t->surf_h}) : Rect{};
+    for (i32 y = has.top; y < has.bottom; ++y) {
+        const u32* from = t->surf + size_t(y - o.top) * t->surf_w + (has.left - o.left);
+        u32* row = to + size_t(y - at.top) * at.width() + (has.left - at.left);
+        for (i32 x = 0; x < has.width(); ++x) row[x] = from[x] == kUndrawn ? 0xFFFFFF : from[x];
+    }
+    if (t->exstyle() & 0x200000 /*WS_EX_NOREDIRECTIONBITMAP*/) {
+        const Rect none = intersect(at, t->client());
+        for (i32 y = none.top; y < none.bottom; ++y) std::fill_n(to + size_t(y - at.top) * at.width() + (none.left - at.left), none.width(), 0);
+    }
+    if (whole) lay_over(w, at, to, at.width(), at.left, at.top);
+    return !has.empty();
+}
+
 // NtUserPrintWindow(hwnd, hdc, flags): PW_CLIENTONLY 1, PW_RENDERFULLCONTENT 2. The window gets no WM_PRINT; it paints itself again,
 // and a copy of it goes to the DC. Without the second flag that is what the window's own bitmap has; with it, what the screen shows
 // of the window if nothing covers it. The flag also says where the picture goes: without it, where the DC's origin and clip region
@@ -524,28 +568,12 @@ NTSYS(NtUserPrintWindow) {
     const Rect at = flags & 1 ? w->client() : w->rect();
     if (at.empty()) return !(flags & 2);
 
-    Window* t = w->canvas();
-    const Rect o = t->rect();
     auto picture = std::make_shared<Bitmap>();
     picture->width = at.width(), picture->height = at.height();
     const size_t count = size_t(at.width()) * at.height();
     picture->pixels = Pixels(count);
-    std::fill_n(picture->pixels.data(), count, 0u);
-    const Rect has = (shows || (w == t && w->layered)) && t->surf ? intersect(at, Rect{o.left, o.top, o.left + t->surf_w, o.top + t->surf_h}) : Rect{};
-    for (i32 y = has.top; y < has.bottom; ++y) {
-        const u32* from = t->surf + size_t(y - o.top) * t->surf_w + (has.left - o.left);
-        u32* to = picture->row(y - at.top) + (has.left - at.left);
-        for (i32 x = 0; x < has.width(); ++x) to[x] = from[x] == kUndrawn ? 0xFFFFFF : from[x];
-    }
-    if (t->exstyle() & 0x200000 /*WS_EX_NOREDIRECTIONBITMAP*/) {
-        const Rect none = intersect(at, t->client());
-        for (i32 y = none.top; y < none.bottom; ++y) std::fill_n(picture->row(y - at.top) + (none.left - at.left), none.width(), 0);
-    }
-    if (flags & 2) {
-        lay_over(w, at, picture->bits(), at.width(), at.left, at.top);
-        if (!has.empty())
-            for (size_t i = 0; i < count; ++i) picture->pixels.data()[i] |= 0xFF000000u;
-    }
+    if (window_picture(w, at, picture->pixels.data(), flags & 2) && (flags & 2))
+        for (size_t i = 0; i < count; ++i) picture->pixels.data()[i] |= 0xFF000000u;
 
     Dc from;
     from.surface = picture;

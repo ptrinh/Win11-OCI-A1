@@ -15,6 +15,7 @@
 #include "../log.hpp"
 #include "../nls.hpp"
 #include "../syscall.hpp"
+#include "../vm.hpp"
 #include "draw.hpp"
 #include "keyboard.hpp"
 #include "window.hpp"
@@ -76,7 +77,7 @@ void keep_in_clip(i32& x, i32& y) {
 
 u64 mouse_keys() {
     u32 b = input_state().buttons, m = key_modifiers();
-    return (b & 3) | ((b & 4) ? 0x10 : 0) | ((m & 1) ? 4 : 0) | ((m & 2) ? 8 : 0);
+    return (b & 3) | ((b & 4) ? 0x10 : 0) | ((b & 0x18) << 2) | ((m & 1) ? 4 : 0) | ((m & 2) ? 8 : 0);
 }
 
 // ---- keys ----------------------------------------------------------------------------------
@@ -253,11 +254,24 @@ NTSYS(NtUserGetKeyboardLayoutList) {
     return k;
 }
 
+// The thread types with this layout from now on. WM_INPUTLANGCHANGE goes to its focused or active top-level window.
+static void make_thread_layout(Call& c, u32 next, u32 flags) {
+    const u32 tid = w32(c).tid, cur = thread_layout(tid);
+    if (flags & 0x100 /*KLF_SETFORPROCESS*/) set_process_layout(current_pid(), next);
+    if (next == cur) return;
+    Queue& q = queue_of(tid);
+    q.layout = next;
+    q.accent = 0;
+    Window* w = window(q.focus);
+    if (!w) w = window(q.active);
+    if (w) w = w->top();
+    if (w && w != desktop() && w->tid == tid) send_message(c, w, 0x51 /*WM_INPUTLANGCHANGE*/, layout_charset(next), layout_handle_of(next));
+}
+
 // NtUserActivateKeyboardLayout(hkl, flags) -> the previous HKL, 0 if none such. KLF_SETFORPROCESS: 0x100.
-// WM_INPUTLANGCHANGE goes to the thread's focused or active top-level window.
 NTSYS(NtUserActivateKeyboardLayout) {
     const u64 hklarg = c.arg(0);
-    const u32 flags = c.arg32(1), tid = w32(c).tid, cur = thread_layout(tid);
+    const u32 cur = thread_layout(w32(c).tid);
     u32 next = 0;
     if (hklarg == 1) next = layout_next(cur);
     else if (hklarg == 0) next = layout_prev(cur);
@@ -267,16 +281,40 @@ NTSYS(NtUserActivateKeyboardLayout) {
         return 0;
     }
     const u64 old = layout_handle_of(cur);
-    if (flags & 0x100 /*KLF_SETFORPROCESS*/) set_process_layout(current_pid(), next);
-    if (next == cur) return old;
-    Queue& q = queue_of(tid);
-    q.layout = next;
-    q.accent = 0;
-    Window* w = window(q.focus);
-    if (!w) w = window(q.active);
-    if (w) w = w->top();
-    if (w && w != desktop() && w->tid == tid) send_message(c, w, 0x51 /*WM_INPUTLANGCHANGE*/, layout_charset(next), layout_handle_of(next));
+    make_thread_layout(c, next, c.arg32(1));
     return old;
+}
+
+// NtUserLoadKeyboardLayoutEx(the layout's file, where its tables are in it, ?, ?, ?, UNICODE_STRING* with the layout's number, the
+// handle that user32 has worked out, flags) -> HKL, 0 if there is none such. Seen from what user32 passes for LoadKeyboardLayoutW;
+// the file is not needed, keyboard.cpp reads the tables itself. KLF_ACTIVATE 1, KLF_SUBSTITUTE_OK 2, KLF_SETFORPROCESS 0x100.
+NTSYS(NtUserLoadKeyboardLayoutEx) {
+    const u64 us = c.arg(5);
+    const u32 flags = c.arg32(7);
+    AddressSpace& as = AddressSpace::get();
+    std::u16string name;
+    if (us && as.readable(us, 16)) {
+        const u16 len = *gp<u16>(us);
+        const u64 text = *gp<u64>(us + 8);
+        if (len && len <= 32 && text && as.readable(text, len)) name.assign(gp<char16_t>(text), len / 2);
+    }
+    const u32 klid = load_layout(name, c.arg(6), (flags & 2) != 0);
+    if (!klid) {
+        set_last_error(c, 87);  // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    if (flags & 1) make_thread_layout(c, klid, flags);
+    return layout_handle_of(klid);
+}
+
+// NtUserUnloadKeyboardLayout(hkl) -> whether it is gone. Not one of the user's preload list, and not one that a thread types with.
+NTSYS(NtUserUnloadKeyboardLayout) {
+    const u32 klid = klid_from_hkl(c.arg(0));
+    if (!klid || layout_in_use(klid) || !unload_layout(klid)) {
+        set_last_error(c, 87);  // ERROR_INVALID_PARAMETER
+        return 0;
+    }
+    return 1;
 }
 
 // NtUserGetKeyboardType(type): 0 enhanced 101/102-key (4), 1 subtype (0), 2 function keys (12)
@@ -335,6 +373,7 @@ NTSYS(NtUserGetKeyNameText) {
 NTSYS(NtUserVkKeyScanEx) {
     u32 layout = klid_from_hkl(c.arg(1));
     if (!layout) layout = thread_layout(w32(c).tid);
+    if (static_cast<char16_t>(c.arg32(0)) == 3) return 3;  // VK_CANCEL types it by itself
     const u32 k = key_for(layout, static_cast<char16_t>(c.arg32(0)));
     if (k != ~0u) return k;
     return static_cast<u64>(-1);
@@ -347,11 +386,12 @@ NTSYS(NtUserVkKeyScanEx) {
 //   k 0 1               Android took a shortcut. Its modifiers are no longer a tap or a language switch.
 //   c <codepoint>       a character, as a keyboard with an input method sends it
 //   t <utf-8 text>      characters
-//   m <x> <y> <buttons> [<dx> <dy>]  the pointer, in screen pixels; buttons: 1 left, 2 right, 4 middle; how far a
+//   m <x> <y> <buttons> [<dx> <dy>]  the pointer, in screen pixels; buttons: 1 left, 2 right, 4 middle, 8 and 16 at the side; how far a
 //                       mouse went, which is more than the pointer does at the edge of the screen
 //   w <delta>           the mouse wheel, in WHEEL_DELTA units of 120; positive is away
 //   h <delta>           the same sideways; positive is to the right
 //   p <utf-8 text>      the clipboard's text, from outside; \\n and \\\\ are escapes
+//   P <paths>           files that were copied outside, as Windows calls them, each on its line, with the same escapes
 //   a <pid>             brings a process's window to the front
 
 namespace {
@@ -660,7 +700,6 @@ void check_leave(i32 x, i32 y, Window* now) {
                 bool nc = q.track_flags & 0x10;
                 q.track_flags = 0;
                 q.track_hwnd = 0;
-                q.hover_due = 0;
                 post_message(t, nc ? 0x2A2 : 0x2A3 /*WM_MOUSELEAVE*/, 0, 0);
             }
         }
@@ -729,9 +768,9 @@ void pointer(i32 x, i32 y, u32 buttons, const i32* moved = nullptr) {
     }
     if (!w || !w->tid) return;
     Queue& q = queue_of(w->tid);
-    if (q.hover_due) q.hover_due = now_ms() + q.hover_time;
+    q.hover_due = now_ms() + q.hover_time;
     // The thread that gets it finds out what part of which window it is (message.cpp).
-    auto send = [&](u32 msg) {
+    auto send = [&](u32 msg, u32 which = 0) {
         if (msg == 0x200 && !q.input.empty() && q.input.back().raw && q.input.back().message == 0x200) {
             Msg& m = q.input.back();  // moves run together
             m.x = in.x;
@@ -739,27 +778,28 @@ void pointer(i32 x, i32 y, u32 buttons, const i32* moved = nullptr) {
             m.wParam = mouse_keys();
             return;
         }
-        q.input.push_back(Msg{w->hwnd, msg, mouse_keys(), 0, static_cast<u32>(now_ms()), in.x, in.y, true});
+        q.input.push_back(Msg{w->hwnd, msg, mouse_keys() | which << 16, 0, static_cast<u32>(now_ms()), in.x, in.y, true});
         q.notify(msg == 0x200 ? 0x2 : 0x4);
     };
-    static const struct { u32 bit, down; } kButtons[] = {{1, 0x201}, {2, 0x204}, {4, 0x207}};
+    // Its message, or the one for both at the side and which of them it is; VK_LBUTTON and the others; RI_MOUSE_LEFT_BUTTON_DOWN and the others,
+    // each before its _UP.
+    static const struct { u32 bit, down, which; u8 vk; u32 raw; } kButtons[] = {
+        {1, 0x201, 0, 1, 1}, {2, 0x204, 0, 2, 4}, {4, 0x207, 0, 4, 0x10}, {8, 0x20B, 1, 5, 0x40}, {16, 0x20B, 2, 6, 0x100}};
     bool any = false;
     for (auto& b : kButtons) {
         if (!((buttons ^ old) & b.bit)) continue;
         any = true;
         in.alt_alone = false;
         in.lang_pending = 0;
-        // RI_MOUSE_LEFT_BUTTON_DOWN 1, _UP 2, and so on for the right and the middle one
-        const u32 first = b.bit == 1 ? 1 : b.bit == 2 ? 4 : 0x10;
-        const bool quiet = raw_button((buttons & b.bit) ? first : first * 2, 0);
-        set_key(input_state().keys, static_cast<u8>(b.bit), (buttons & b.bit) != 0);  // VK_LBUTTON 1, VK_RBUTTON 2, VK_MBUTTON 4
+        const bool quiet = raw_button((buttons & b.bit) ? b.raw : b.raw * 2, 0);
+        set_key(input_state().keys, b.vk, (buttons & b.bit) != 0);
         if (b.bit == 1 && (buttons & 1)) {
             in.click = now_ms();
             in.click_in = w->hwnd;
             in.click_at_x = in.x;
             in.click_at_y = in.y;
         }
-        if (!quiet) send((buttons & b.bit) ? b.down : b.down + 1);
+        if (!quiet) send((buttons & b.bit) ? b.down : b.down + 1, b.which);
     }
     if (!any && !moved_only) send(0x200);
 }
@@ -818,10 +858,11 @@ void mouse_came(i32 x, i32 y, u32 buttons, const i32* moved, const Injected* by 
         m.msg = 0x200;
         if (!hook_mouse(m, by)) deliver_mouse(m);
     }
-    static constexpr u32 kDown[] = {0x201, 0x204, 0x207};
-    for (u32 i = 0; i < 3; ++i) {
+    static constexpr u32 kDown[] = {0x201, 0x204, 0x207, 0x20B, 0x20B};
+    for (u32 i = 0; i < 5; ++i) {
         if (!(changed & (1u << i))) continue;
         m.msg = kDown[i] + ((buttons >> i & 1) ? 0 : 1);
+        m.data = i < 3 ? 0 : (i - 2) << 16;
         if (!hook_mouse(m, by)) deliver_mouse(m);
     }
 }
@@ -843,9 +884,9 @@ void deliver_mouse(const LlMouse& m) {
     Input& in = input_state();
     static constexpr i32 kStays[2] = {};
     if (m.msg == 0x200) return pointer(m.to_x, m.to_y, in.buttons, m.relative ? m.by : nullptr);
-    if (m.msg >= 0x20A) return wheel(static_cast<i16>(m.data >> 16), m.msg == 0x20E);
-    const u32 bit = m.msg < 0x204 ? 1 : m.msg < 0x207 ? 2 : 4;
-    const bool down = m.msg == 0x201 || m.msg == 0x204 || m.msg == 0x207;
+    if (m.msg == 0x20A || m.msg == 0x20E) return wheel(static_cast<i16>(m.data >> 16), m.msg == 0x20E);
+    const u32 bit = m.msg < 0x204 ? 1 : m.msg < 0x207 ? 2 : m.msg < 0x20A ? 4 : m.data >> 16 == 1 ? 8 : 16;
+    const bool down = m.msg == 0x201 || m.msg == 0x204 || m.msg == 0x207 || m.msg == 0x20B;
     pointer(in.said_x, in.said_y, down ? in.buttons | bit : in.buttons & ~bit, m.relative ? kStays : nullptr);
 }
 
@@ -905,18 +946,20 @@ void input_line(const std::string& line) {
     case 'I':
         clipboard_set_image(line);
         break;
+    case 'P':
     case 'p': {
         std::string s;
         for (const char* p = a; *p; ++p) {
             if (*p == '\\' && p[1]) {
                 ++p;
-                if (*p == 'n') s += "\r\n";
+                if (*p == 'n') s += line[0] == 'P' ? "\n" : "\r\n";
                 else s += *p;
             } else {
                 s += *p;
             }
         }
-        clipboard_set_text(cp_to_utf16(65001, s));
+        if (line[0] == 'P') clipboard_set_files(cp_to_utf16(65001, s));
+        else clipboard_set_text(cp_to_utf16(65001, s));
         break;
     }
     case 'd': {  // for debugging: the windows, in z-order
@@ -1026,6 +1069,8 @@ NTSYS(NtUserSendInput) {
                 if (flags & (2u << (2 * b))) buttons |= 1u << b;
                 if (flags & (4u << (2 * b))) buttons &= ~(1u << b);
             }
+            if (flags & 0x80 /*MOUSEEVENTF_XDOWN*/) buttons |= (data & 3) << 3;
+            if (flags & 0x100) buttons &= ~((data & 3u) << 3);
             const i32 by[2] = {(flags & 1) ? dx : 0, (flags & 1) ? dy : 0};
             if ((flags & 1) || buttons != input_state().told_buttons) mouse_came(x, y, buttons, (flags & 0x8001) == 0x8001 ? nullptr : by, &from);
             if (flags & 0x800) wheel_came(data, false, &from);

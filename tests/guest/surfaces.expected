@@ -1,0 +1,28 @@
+8 bits: 0
+ video from video: filled 9, painted 0 0 c8
+  copied 0: 0 c8; without black 0: 9 c8; fast 0: 9 c8; larger 0: 9 c8
+ memory from video: filled 9, painted 0 0 c8
+  copied 0: 0 c8; without black 0: 9 c8; fast 0: 9 c8; larger 0: 9 c8
+ video from memory: filled 9, painted 0 0 c8
+  copied 0: 0 c8; without black 0: 9 c8; fast 0: 9 c8; larger 0: 9 c8
+ memory from memory: filled 9, painted 0 0 c8
+  copied 0: 0 c8; without black 0: 9 c8; fast 0: 9 c8; larger 0: 9 c8
+16 bits: 0
+ video from video: filled 1f, painted 0 0 ffff
+  copied 0: 0 ffff; without black 0: 1f ffff; fast 0: 1f ffff; larger 0: 1f ffff
+ memory from video: filled 1f, painted 0 0 ffff
+  copied 0: 0 ffff; without black 0: 1f ffff; fast 0: 1f ffff; larger 0: 1f ffff
+ video from memory: filled 1f, painted 0 0 ffff
+  copied 0: 0 ffff; without black 0: 1f ffff; fast 0: 1f ffff; larger 0: 1f ffff
+ memory from memory: filled 1f, painted 0 0 ffff
+  copied 0: 0 ffff; without black 0: 1f ffff; fast 0: 1f ffff; larger 0: 1f ffff
+32 bits: 0
+ video from video: filled ff, painted 0 0 ffffff
+  copied 0: 0 ffffff; without black 0: ff ffffff; fast 0: ff ffffff; larger 0: ff ffffff
+ memory from video: filled ff, painted 0 0 ffffff
+  copied 0: 0 ffffff; without black 0: ff ffffff; fast 0: ff ffffff; larger 0: ff ffffff
+ video from memory: filled ff, painted 0 0 ffffff
+  copied 0: 0 ffffff; without black 0: ff ffffff; fast 0: ff ffffff; larger 0: ff ffffff
+ memory from memory: filled ff, painted 0 0 ffffff
+  copied 0: 0 ffffff; without black 0: ff ffffff; fast 0: ff ffffff; larger 0: ff ffffff
+[exit 0]

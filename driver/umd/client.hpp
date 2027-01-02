@@ -54,6 +54,11 @@ public:
         u64 p = 0;
         return escape(gpu::Escape::Known, allocation, b, p) && b;
     }
+    gpu::Exchange* crossing(u32 allocation) {  // what other processes have of it, or null: Escape::Crossing
+        u32 b = 0;
+        u64 p = 0;
+        return escape(gpu::Escape::Crossing, allocation, b, p) ? reinterpret_cast<gpu::Exchange*>(p) : nullptr;
+    }
     // Waits, for at most that many microseconds, until the kernel has read all frames that were presented: Escape::Shown. Returns for
     // how many microseconds the last one has been in its window: 0 if it came there only now, or has not yet.
     u32 shown(u32 limit = ~0u) {

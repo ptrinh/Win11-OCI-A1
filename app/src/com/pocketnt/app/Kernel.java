@@ -2,6 +2,7 @@ package com.pocketnt.app;
 
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
+import android.os.Build;
 import android.os.SystemClock;
 import android.system.Os;
 import android.system.OsConstants;
@@ -15,7 +16,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * Runs pocketnt, the user-mode NT kernel, as a child of the app.
@@ -31,7 +35,7 @@ final class Kernel {
     private final Context ctx;
     private Process proc;
     private String socket;
-    private volatile boolean driveD;
+    private volatile Map<String, File> drives = Collections.emptyMap();
     private volatile UsbOpticalBridge usbBridge;
     private volatile Integer exit;
     private String why = "?";      // the last session's last words
@@ -163,6 +167,10 @@ final class Kernel {
             {"pntshell.exe", "System32/pntshell.exe"}, {"pntd3d.dll", "System32/pntd3d.dll"}, {"pntaudio.dll", "System32/pntaudio.dll"},
             {"pntd3d64.dll", "System32/pntd3d64.dll"}, {"pntaudio64.dll", "System32/pntaudio64.dll"},
             {"pntvideo.dll", "System32/pntvideo.dll"}, {"pntvideo64.dll", "System32/pntvideo64.dll"},
+            {"pntcamera.dll", "System32/pntcamera.dll"}, {"pntcamera64.dll", "System32/pntcamera64.dll"},
+            {"pntmf.dll", "System32/pntmf.dll"}, {"pntmf64.dll", "System32/pntmf64.dll"},
+            {"pntdevenum.dll", "System32/pntdevenum.dll"}, {"pntdevenum64.dll", "System32/pntdevenum64.dll"},
+            {"pntcapture.dll", "System32/pntcapture.dll"}, {"pntcapture64.dll", "System32/pntcapture64.dll"},
             {"pntsxs.dll", "System32/pntsxs.dll"}, {"pntsxs64.dll", "System32/pntsxs64.dll"},
             {"pntui.dll", "System32/pntui.dll"}, {"pntui64.dll", "System32/pntui64.dll"},
             {"pntgl.dll", "System32/pntgl.dll"}, {"pntgl64.dll", "System32/pntgl64.dll"},
@@ -171,6 +179,8 @@ final class Kernel {
             // Where 32-bit programs look for the same names.
             {"pntshell.exe", "SysWOW64/pntshell.exe"}, {"pntd3d32.dll", "SysWOW64/pntd3d.dll"}, {"pntaudio32.dll", "SysWOW64/pntaudio.dll"},
             {"pntvideo32.dll", "SysWOW64/pntvideo.dll"},
+            {"pntcamera32.dll", "SysWOW64/pntcamera.dll"}, {"pntmf32.dll", "SysWOW64/pntmf.dll"}, {"pntdevenum32.dll", "SysWOW64/pntdevenum.dll"},
+            {"pntcapture32.dll", "SysWOW64/pntcapture.dll"},
             {"pntsxs32.dll", "SysWOW64/pntsxs.dll"}, {"pntui32.dll", "SysWOW64/pntui.dll"}, {"pntgl32.dll", "SysWOW64/pntgl.dll"},
             {"pntvk32.dll", "SysWOW64/pntvk.dll"}, {"pntvk.json", "SysWOW64/pntvk.json"},
         };
@@ -246,11 +256,18 @@ final class Kernel {
         cmd.add(binary().getAbsolutePath());
         cmd.add("--root");
         cmd.add(root().getAbsolutePath());
-        driveD = Older.mayUseFiles(ctx);
-        if (driveD) {
+        Map<String, File> given = new TreeMap<>();
+        if (Older.mayUseFiles(ctx)) {
             cmd.add("--drive");
             cmd.add("D=" + WindowsFiles.storage() + "=" + ctx.getString(R.string.phone));
+            given.put("D", WindowsFiles.storage());
+            for (Cards.Card c : Cards.all(ctx)) {
+                cmd.add("--drive");
+                cmd.add(c.letter + "=" + c.folder + "=" + c.label);
+                given.put(String.valueOf(c.letter), c.folder);
+            }
         }
+        drives = given;
         if (usbBridge != null && usbBridge.running()) {
             cmd.add("--usb-drive");
             cmd.add("E=" + usbBridge.socketName());
@@ -351,7 +368,7 @@ final class Kernel {
         Integer code = exit;
         if (root().getUsableSpace() < 100_000_000) return ctx.getString(R.string.lost_space);
         if (code == null) return ctx.getString(R.string.lost_about);
-        if (code == 128 + OsConstants.SIGKILL) return ctx.getString(R.string.lost_killed);
+        if (code == 128 + OsConstants.SIGKILL) return ctx.getString(Build.VERSION.SDK_INT >= 34 ? R.string.lost_killed : R.string.lost_killed_old);
         if (code == 128 + OsConstants.SIGSYS) return ctx.getString(R.string.lost_forbidden);
         if (code == 127) return ctx.getString(R.string.lost_fatal, why);
         if (code > 128) return ctx.getString(R.string.lost_crashed, code - 128);
@@ -379,7 +396,12 @@ final class Kernel {
 
     /** Whether the running session has the phone's storage as drive D:. */
     boolean hasDriveD() {
-        return driveD;
+        return drives.containsKey("D");
+    }
+
+    /** The drives of the running session that are folders of Android's: D:, and those of cards. */
+    Map<String, File> drives() {
+        return drives;
     }
 
     /** Waits for a session that is ending by itself, then tidies up. */

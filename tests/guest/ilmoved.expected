@@ -1,0 +1,4 @@
+PE32+: True, relocations: False
+first view: True
+second view: True, elsewhere: True
+[exit 0]

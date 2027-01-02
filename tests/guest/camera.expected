@@ -1,0 +1,32 @@
+Media Foundation
+  00000000, cameras: 1
+  Test Camera
+  offers 640x480
+  offers 1280x720
+  offers 320x240
+  640x480: 00000000, as RGB32 00000000
+  bytes right: 1
+    white red green blue above black
+  pictures: 5, 00000000, their times go on: 1
+  1280x720: 00000000, as RGB32 00000000
+  bytes right: 1
+    white red green blue above black
+  pictures: 5, 00000000, their times go on: 1
+DirectShow
+  00000000, a camera: 1
+  Test Camera
+  offers 640x480 RGB32
+  offers 640x480 YUY2
+  offers 1280x720 RGB32
+  offers 1280x720 YUY2
+  offers 320x240 RGB32
+  offers 320x240 YUY2
+  640x480, 32 bits: 00000000, pictures: 1, none after the end: 1, bytes right: 1
+    white red green blue above black
+  set: 00000000
+  1280x720, 16 bits: 00000000, pictures: 1, none after the end: 1, bytes right: 1
+    Y 235 82 145 41 above 16
+  set: 00000000
+  640x-480, 32 bits: 00000000, pictures: 1, none after the end: 1, bytes right: 1
+    white red green blue above black
+[exit 0]

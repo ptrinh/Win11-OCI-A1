@@ -195,6 +195,13 @@ void commands_done(const std::shared_ptr<Object>& ctx) {
     });
 }
 
+std::shared_ptr<Object> new_fence(u64 value) {
+    auto o = std::make_shared<Object>();
+    o->type = Object::Fence;
+    o->memory = new_value(value);
+    return o->memory ? o : nullptr;
+}
+
 void signal(const std::shared_ptr<Object>& fence, u64 v) {
     change([&] { raise(*fence, v); });
 }

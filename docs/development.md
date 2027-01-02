@@ -114,6 +114,7 @@ To see how the app is on a phone whose GPU does not fit, or when there is a new 
 Both `pntgpu` and `pntvk` can load another Vulkan driver than the phone's, such as Mesa's Turnip for Adreno (`driver/common/vk_loader.cpp`).
 In the app it is imported under *GPU driver* in the menu, into `files/vulkan_drivers`. One that fails the test of `--probe` is not used, and
 neither is one that crashed or hung twice before it had drawn anything: the phone's own is used again, and the menu and the report say why.
+A program that ends in order is not counted, even if it only asked what the GPU can do.
 `POCKETNT_VULKAN_DRIVER=/path/to/driver.so` chooses one in a shell; without it nothing is looked for. `POCKETNT_VULKAN_STRICT=1` does without
 the phone's own if that one does not load.
 
@@ -207,12 +208,14 @@ those tests. Most are scripts. The programs among them are in `tests/guest/src`:
 | `graphics` | Windows with Direct3D (both present models, whole frames and parts), Direct2D and DirectWrite, DirectComposition and Windows.UI.Composition: pixels on the screen, with WARP and with the GPU |
 | `gpu` | 53 scenes, drawn with WARP and with the GPU and compared. `gpu.exe SCENE -v` runs one, `gpu.exe -b` measures frame times |
 | `direct3d` | Direct3D 12 (30 frames) by WARP, and Direct3D 9 in a window |
+| `vk_chosen` | A Vulkan driver chosen in place of the phone's: programs that end in order are not counted as crashes, and one that draws proves it |
 | `draw9` | 26 scenes with Direct3D 9: fixed stages, shaders of all models, states, formats. Each has to look as WARP draws it. `draw9.exe DIRECTORY` keeps the pictures and measures the speed |
 | `display` | The display through `QueryDisplayConfig` and DXGI and the pace of `WaitForVBlank` |
 | `pace`, `pace_gpu` | Programs that present with a sync interval, in a window and to DirectComposition, draw as many frames as the display shows, and slower ones no fewer than they can: with WARP, and with the GPU |
 | `signed` | Windows' own files are signed: their catalogs, and the database that finds the right one |
 | `layouts` | What the keys of 15 keyboard layouts type, with Shift, AltGr, Caps Lock and accents |
 | `substitute` | A language that is installed with the keys of another layout (`Keyboard Layout\Substitutes`), as Vietnamese with an input method is: its handle has both, and its keys type what the other layout's do |
+| `loadlayout` | A layout that a program loads while Windows runs (`LoadKeyboardLayout`) joins the list, becomes the thread's when asked, types with its own keys, and leaves the list again (`UnloadKeyboardLayout`) |
 | `direction` | With the Ctrl+Shift switch off, editors receive distinct left and right Shift scan codes and key states with Ctrl, and the keyboard stays the same |
 | `langswitch` | Alt+Shift changes the keyboard language and Ctrl+Right Shift / Ctrl+Left Shift go to the next / previous keyboard. The focused window hears `WM_INPUTLANGCHANGE` |
 | `modes` | Screens of another size: the list, and going there and back through GDI, DirectDraw, Direct3D 9 (32 and 16 bits) and DXGI |
@@ -232,6 +235,7 @@ those tests. Most are scripts. The programs among them are in `tests/guest/src`:
 | `msi` | A package made on the device, with a part for 32-bit programs, is installed and removed, also as a program opens it |
 | `changes` | Directory change notifications, file attributes and times |
 | `devices`, `devquery` | The list of devices as Device Manager reads it, Uninstall and the scan; the same list and the classes by query, as `pnputil` asks |
+| `cards` | The drive of a card is in the list while its folder is there, and keeps its files and its label |
 | `sharing` | Share modes, and files that are mapped, run or deleted while open |
 | `shorter` | A file overwritten with a shorter text keeps nothing of the old one; a file that is mapped is not cut |
 | `profile` | `LoadUserProfile` keeps the person's own profile |
@@ -248,7 +252,9 @@ those tests. Most are scripts. The programs among them are in `tests/guest/src`:
 | `textures` | Textures that two devices of a program share: with handles, numbers, keyed mutexes and fences, with WARP and with the GPU |
 | `rows` | Textures that the processor maps: rows at multiples of 64 bytes, and every byte in its place |
 | `video` | A Direct3D device for video, and what 11.1 added: part of a view cleared, constants from an offset |
+| `ansiclip` | The UI font for ANSI captions and complete characters in a short text buffer; exercise double-byte boundaries on Chinese, Japanese or Korean Windows |
 | `textscale` | Text under a world transform that enlarges, as Qt draws it |
+| `fontsizes` | Which size a font gets for a height, its metrics, and its widths, with and without the font's own tables for them (VDMX, hdmx) |
 | `owners` | Whose the folders of Windows are, and what users may do there |
 | `useracl` | A file a program creates in the user's own folder: its owner and DACL are the user, SYSTEM and Administrators, and no one else |
 | `folders` | The folders every Windows has are there: the common files, the public ones, the user's |
@@ -261,31 +267,44 @@ those tests. Most are scripts. The programs among them are in `tests/guest/src`:
 | `scrollover` | A window that scrolls below a child that stays, as a list below its header, does not take the picture of the child along |
 | `scrollpaint` | A window that scrolls, or clears its ground, is not seen before the program has painted; what moves is right |
 | `regiondc` | A device context for a region draws within it, whatever the program selects as its clip region later |
+| `childregion` | A child window with a region shows only within it, what is behind it shows beyond, and programs are told of the region |
 | `sixteen` | Text on a texture of 16 bits through the DC that Direct3D makes of its memory; statistics of frames |
 | `sameserial` | The volume's number is the same whether a file is asked for it by its name or by a handle |
 | `monitorof` | The monitor as a window sees it, with and without the taskbar, and its points on the screen |
+| `wallpaper` | The screen is turned: the desktop has the wallpaper for its new size when the taskbar has done its part |
 | `fullmode` | A window that fills the screen stays there when the screen gets another size |
 | `barscale` | The display gets another scale: the taskbar is drawn in all of its new height as soon as it has it |
 | `placement` | `GetWindowPlacement` with a work area smaller than the screen; the least size of a window |
+| `turned` | The screen is turned while Start or another popup of the taskbar is open: it goes to its place on the new screen |
 | `taskbar` | A taskbar of another program takes the place of ours and gives it back: the work area and maximized windows |
 | `startscale` | Start is open and the display gets another scale: it closes, also with a menu open in it, and can be opened again. For another size of the screen it stays |
 | `iconplaces` | The desktop's icons are where they were after Refresh and after it starts again, also those that the shell itself has moved, and none lies on another one |
+| `bartip` | The screen is turned and the taskbar comes under the resting pointer: no tip comes before the pointer moves |
 | `dragged` | Programs that draw their own title bar have Windows move or size the window, and name no place for it |
+| `dropfiles` | Files that are dropped on a window of another program: it gets the list, and who posted it has it no more |
 | `snapped` | A window that is dragged to an edge of the screen gets half of it, or all, and its own size again when it is dragged away |
 | `captured` | A window hears that it lost the mouse, also when Windows took it: to move the window, for a menu, a scroll bar, a button of the frame |
+| `captionbuttons` | The mouse on the title bar: its buttons are where they are drawn, also where the window says something else |
 | `pictures` | A picture in the clipboard, given in one format and asked for in another |
+| `copyformats` | The formats in the clipboard while it is open, those that Windows makes of them once it is closed, and text of a rich edit control |
 | `awake` | What programs ask of the display, and that it ends with the thread, the handle and the process |
 | `powersettings` | Who watches the source of power, the battery or the display hears the value at once, and when it changes |
 | `bits` | A download job takes a file: the User Manager knows the user, and the service may call the user's programs |
 | `countergone` | A program takes performance counters out of a query, before and after it has collected data, and goes on with the others |
 | `mediacontrols` | A program gets its media controls and says what it plays |
 | `opening` | Files and links lead to a program that is there; the picture of the desktop is kept, and windows hear of a new one |
+| `fontfile` | The file that a font is from, and how much room Windows wants for its path, as the folder of the fonts asks |
 | `cases` | Files, and keys and values of the registry, are found by names in another case, with letters beyond a to z, and are not made twice; a file is renamed to its own name in another case; programs get capital and small letters, and compare names, as on Windows |
+| `newkey` | The security of a new registry key: what it is made with, or what its parent has for the keys below it; labels; what a change does |
+| `fontcode` | Glyphs whose parts the instructions of their font put in place, with a font that the test makes: each kind of instruction, and programs with faults |
 | `addresses` | Code runs at every address below 4 GB that a program can have it at, in 32-bit programs too |
 | `resources` | Files opened only for their resources, also those for another processor, in 32-bit programs too |
+| `fontremoval` | Font files that a program adds and takes back: those of Windows stay, others go when they were taken back as often as they were added |
 | `threads` | Suspending, inspecting, redirecting and ending threads |
 | `signals` | Signals while hundreds of threads wait for something else: none is lost, who waits longest is first, and they are as quick as without |
+| `sidebuttons` | The two buttons at the side of a mouse: messages, a hook, keys, and the commands back and forward |
 | `newapc` | APCs for a thread that has just been made run before its own routine |
+| `routines` | The routine of `ReadFileEx` and `WriteFileEx` gets the request it is for, from a file and from a pipe, whether that is done at once or later |
 | `killed` | Threads are terminated while their code is being translated, and new code still runs |
 | `crashlog` | Programs end by mistake in eight ways, and the kernel writes down which one, what it was and where |
 | `dying` | Handles are taken out of programs that are just ending, and the session goes on |
@@ -298,19 +317,27 @@ those tests. Most are scripts. The programs among them are in `tests/guest/src`:
 | `menuvisuals` | What DirectComposition draws in a layered child without a bitmap is seen, as in the menus of Edge |
 | `memorydc` | A memory DC says that it is one, and GDI+ draws on all of its bitmap, the right way up and in its colours, also past the size of the screen |
 | `hiddendc` | The DC of a hidden window: nothing is drawn there, it takes no longer for a large window, and a program that keeps it draws once the window shows |
+| `doublebyte` | Characters of two bytes (Chinese, Japanese, Korean) in ANSI programs: `SM_DBCSENABLED`, `CharNextA`, `WM_CHAR`, and typing in a program as of Delphi |
 | `messages` | Messages between threads and processes, timeouts, programs that hang; work for a `DispatcherQueue` |
+| `carried` | The structures that messages carry, to windows, hooks and back to the sender, in 32-bit programs as well; `GetComboBoxInfo` |
 | `messagepos` | Where the pointer was at a message, also at those of timers and for painting: `GetMessagePos`, by which tips find their place |
+| `ansidialogs` | Dialogs and MDI clients of ANSI programs are ANSI windows, and their procedure can be called |
 | `winhooks` | Window hooks, also for a thread of another process, and the hook of the message loop |
+| `windowstates` | What a window hears when it is shown, hidden, minimized, maximized, restored or destroyed, and when the mouse is captured |
 | `automation` | UI Automation reads the windows of another program |
+| `ansilengths` | How long a text is for ANSI and Unicode callers: bytes or characters, of windows, edit controls and lists; needs Windows in Chinese, Japanese or Korean to tell them apart |
 | `focus` | The focus and the keys go to a child window of another thread, as WebView2's page is |
+| `cameback` | A window that came back to the front while its thread was busy does not hear afterwards that it has left it |
 | `hotkeys` | Hot keys and the shell hook |
 | `hung` | Programs that no longer answer do not stop the taskbar, nor who asks for their windows without waiting |
+| `desktops` | Virtual desktops: windows on another one come back as they were, also after the taskbar's program has ended |
 | `tray` | An icon and a message in the notification area, what the taskbar tells of its place, and the icons behind the arrow |
 | `idle` | How long the user has been away: every kind of input counts |
 | `clip` | A program keeps the mouse in a part of the screen, until it lets go or another one comes to the front |
 | `guards` | Several threads come to one guard page at once: one gets the exception, the others go on |
 | `pieces` | Memory that is committed, written to and given back in many small pieces, as browsers do it, never runs out |
 | `resting` | The mouse rests, and the window under it changes: it hears of the mouse, as when that moves |
+| `hover` | A program that waits for the mouse to rest hears of it. After it cancels that, it hears nothing, and its thread sleeps until something else comes |
 | `setcursor` | A program moves the mouse: the window there hears of it, once, and a game that keeps it in the middle is not told without end; a timer and a letter say where the mouse is, and a tooltip comes |
 | `times` | The processor time of processes, threads and jobs, also of those that have ended |
 | `maximize` | `SC_MAXIMIZE` sent to a hidden window, with and without the maximized style |
@@ -319,6 +346,7 @@ those tests. Most are scripts. The programs among them are in `tests/guest/src`:
 | `style` | The visual style is there when the user is logged on before it is loaded |
 | `themedparts` | A part of a themed frame looks as it does in the whole one: a group box that leaves its text out, a button, the page of a tab |
 | `protect` | Data protected as the first thing in a session, when `lsass.exe` is only starting |
+| `notifyformat` | Whether a window gets the notifications of its controls as ANSI or as Unicode, and the text of a tree view in an ANSI program, as of Delphi |
 | `dpi` | What programs are told on a screen with 192 DPI, also those that free user32 and load it again |
 | `look` | What windows and controls look like; pictures stretched and scrolled; regions of polygons |
 | `datagrams` | Datagrams that come at once wait until the program reads them; asking for a socket's events again and again slows nothing down |
@@ -432,6 +460,7 @@ A release has four files. The app looks for the APK under exactly this name when
 
 The version is in `app/AndroidManifest.xml`, for all of them. Build everything again after it has changed, `macos/build_host.sh` too, which writes it into the
 Mac's app. Before the release each of them is installed once as a user would, and the phone is compared with the version before: start, memory, `scripts/bench.sh` and `gpu.exe -b`.
+From 0.6.5 on, a set of about 20 programs is compared with the version before, too, and volunteers try the version for a day; the rules are in [AGENTS.md](../AGENTS.md).
 
 ## How fast it is
 

@@ -1,0 +1,87 @@
+poweroff      ends the computer
+shutdownlevel ends the computer
+firstsetup    is about PocketNT's first start
+crashlog      is about PocketNT's own list of crashes
+captured      nobody is at the keyboard of GitHub's Windows, and its mouse does not move
+clip          nobody is at the keyboard of GitHub's Windows, and its mouse does not move
+closing       nobody is at the keyboard of GitHub's Windows, and its mouse does not move
+handover      nobody is at the keyboard of GitHub's Windows, and its mouse does not move
+hotkeys       nobody is at the keyboard of GitHub's Windows, and its mouse does not move
+hung          nobody is at the keyboard of GitHub's Windows, and its mouse does not move
+keypoll       nobody is at the keyboard of GitHub's Windows, and its mouse does not move
+keys          nobody is at the keyboard of GitHub's Windows, and its mouse does not move
+menuvisuals   nobody is at the keyboard of GitHub's Windows, and its mouse does not move
+messagepos    nobody is at the keyboard of GitHub's Windows, and its mouse does not move
+pointermove   nobody is at the keyboard of GitHub's Windows, and its mouse does not move
+pointers      nobody is at the keyboard of GitHub's Windows, and its mouse does not move
+pressed       nobody is at the keyboard of GitHub's Windows, and its mouse does not move
+rawinput      nobody is at the keyboard of GitHub's Windows, and its mouse does not move
+resting       nobody is at the keyboard of GitHub's Windows, and its mouse does not move
+scrollover    nobody is at the keyboard of GitHub's Windows, and its mouse does not move
+setcursor     nobody is at the keyboard of GitHub's Windows, and its mouse does not move
+snapped       nobody is at the keyboard of GitHub's Windows, and its mouse does not move
+typing        nobody is at the keyboard of GitHub's Windows, and its mouse does not move
+unmasked      nobody is at the keyboard of GitHub's Windows, and its mouse does not move
+winhooks      nobody is at the keyboard of GitHub's Windows, and its mouse does not move
+graphics      its screen cannot be read where our tests look, or shows other things
+layered       its screen cannot be read where our tests look, or shows other things
+layers        its screen cannot be read where our tests look, or shows other things
+menubox       its screen cannot be read where our tests look, or shows other things
+menulook      its screen cannot be read where our tests look, or shows other things
+mirrored      its screen cannot be read where our tests look, or shows other things
+openmenu      its screen cannot be read where our tests look, or shows other things
+printwindow   its screen cannot be read where our tests look, or shows other things
+readback      its screen cannot be read where our tests look, or shows other things
+reframe       its screen cannot be read where our tests look, or shows other things
+repaint       its screen cannot be read where our tests look, or shows other things
+scaling       its screen cannot be read where our tests look, or shows other things
+screen9       its screen cannot be read where our tests look, or shows other things
+scrollpaint   its screen cannot be read where our tests look, or shows other things
+siblings      its screen cannot be read where our tests look, or shows other things
+textscale     its screen cannot be read where our tests look, or shows other things
+themedbars    its screen cannot be read where our tests look, or shows other things
+vk_draw       its screen cannot be read where our tests look, or shows other things
+vk_objects    its screen cannot be read where our tests look, or shows other things
+windowshape   its screen cannot be read where our tests look, or shows other things
+barscale      about PocketNT's own desktop or its drivers
+iconplaces    about PocketNT's own desktop or its drivers
+langswitch    about PocketNT's own desktop or its drivers
+live_dpi      about PocketNT's own desktop or its drivers
+movingwall    about PocketNT's own desktop or its drivers
+native        about PocketNT's own desktop or its drivers
+opening       about PocketNT's own desktop or its drivers
+startscale    about PocketNT's own desktop or its drivers
+taskbar       about PocketNT's own desktop or its drivers
+todesktop     about PocketNT's own desktop or its drivers
+tray          about PocketNT's own desktop or its drivers
+video         about PocketNT's own desktop or its drivers
+vk_smoke      about PocketNT's own desktop or its drivers
+volume        about PocketNT's own desktop or its drivers
+answers       the computer there has other hardware, another user, or no sound
+apphive       the computer there has other hardware, another user, or no sound
+cases         the computer there has other hardware, another user, or no sound
+hardware      the computer there has other hardware, another user, or no sound
+limits        the computer there has other hardware, another user, or no sound
+network       the computer there has other hardware, another user, or no sound
+networks      the computer there has other hardware, another user, or no sound
+owners        the computer there has other hardware, another user, or no sound
+pace          the computer there has other hardware, another user, or no sound
+pace_gpu      the computer there has other hardware, another user, or no sound
+powersettings the computer there has other hardware, another user, or no sound
+process       the computer there has other hardware, another user, or no sound
+profile       the computer there has other hardware, another user, or no sound
+sound         the computer there has other hardware, another user, or no sound
+speech        the computer there has other hardware, another user, or no sound
+style         the computer there has other hardware, another user, or no sound
+substitute    the computer there has other hardware, another user, or no sound
+tasks         the computer there has other hardware, another user, or no sound
+time          the computer there has other hardware, another user, or no sound
+useracl       the computer there has other hardware, another user, or no sound
+voicecall     the computer there has other hardware, another user, or no sound
+wavenames     the computer there has other hardware, another user, or no sound
+limited       needs services or rights that are set up in another way there
+serviceclamp  needs services or rights that are set up in another way there
+servicedeps   needs services or rights that are set up in another way there
+servicelife   needs services or rights that are set up in another way there
+serviceorder  needs services or rights that are set up in another way there
+services      needs services or rights that are set up in another way there

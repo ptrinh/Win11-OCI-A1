@@ -1,0 +1,14 @@
+Ok.
+
+        STATE              : 4  RUNNING 
+Rule Name:                            pnt-test
+Protocol:                             TCP
+LocalPort:                            5555
+Action:                               Allow
+
+Deleted 1 rule(s).
+Ok.
+
+loaded: 0
+Microsoft Connect Test
+[exit 0]

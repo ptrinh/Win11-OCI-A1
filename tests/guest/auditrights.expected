@@ -1,0 +1,18 @@
+off: 1
+  read: yes, granted 00000001, error 0
+  audit: no, granted 00000000, error 1314
+  read and audit: no, granted 00000000, error 1314
+  write and audit: no, granted 00000000, error 1314
+on: 1
+  read: yes, granted 00000001, error 0
+  audit: yes, granted 01000000, error 0
+  read and audit: yes, granted 01000001, error 0
+  write and audit: no, granted 00000000, error 5
+service made: 1
+opened for auditing: 1, error 0
+rules set: 1, error 0
+rules read: 1, error 0
+  S:(AU;FA;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;WD)
+off: 1
+opened for auditing: 0, error 1314
+[exit 0]

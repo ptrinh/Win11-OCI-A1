@@ -18,7 +18,7 @@
 namespace pn::win32k {
 
 enum GdiType : u8 {
-    GDI_DC = 0x01, GDI_REGION = 0x04, GDI_BITMAP = 0x05, GDI_PALETTE = 0x08, GDI_FONT = 0x0a,
+    GDI_DC = 0x01, GDI_REGION = 0x04, GDI_BITMAP = 0x05, GDI_CLIENT = 0x06, GDI_PALETTE = 0x08, GDI_FONT = 0x0a,
     GDI_BRUSH = 0x10, GDI_PEN = 0x30, GDI_EXTPEN = 0x50,
 };
 
@@ -33,6 +33,7 @@ struct GdiObject {
     explicit GdiObject(GdiType t) : type(t) {}
     virtual ~GdiObject() = default;
     GdiType type;
+    u8 kind = 0;   // in the handle instead of the type: gdi32 tells by it what it keeps for a DC or for itself
     u64 handle = 0;
     u64 user = 0;  // user attributes, or 0
     bool stock = false;
@@ -87,7 +88,9 @@ struct Bitmap : GdiObject {
     u64 selected_into = 0;  // HDC
     u32* bits() { return external ? external : pixels.data(); }
     u8* dib_row(i32 y) const { return gp<u8>(dib_bits + u64(bottom_up ? height - 1 - y : y) * dib_stride); }  // from the top
+    bool flat = false;  // what is drawn here is not kept, only where it was: all lines are one
     u32* row(i32 y) {
+        if (flat) return bits();
         if (dib_bits && !shadow) return reinterpret_cast<u32*>(dib_row(y));
         return bits() + size_t(y) * width;
     }
@@ -112,7 +115,7 @@ struct Font : GdiObject {
     Font() : GdiObject(GDI_FONT) {}
     // LOGFONTW
     i32 height = 0, width = 0, escapement = 0, orientation = 0, weight = 400;
-    u8 italic = 0, underline = 0, strikeout = 0, charset = 1;
+    u8 italic = 0, underline = 0, strikeout = 0, charset = 1, quality = 0;
     std::u16string face;
 };
 
@@ -150,20 +153,28 @@ struct Dc : GdiObject {
     bool has_region = false;
     Rect paint;  // BeginPaint: the update area, relative to the device origin
     bool has_paint = false;
-    std::vector<Rect> within;  // GetDCEx: the region it was asked for, relative to the device origin
+    std::vector<Rect> within;  // GetDCEx: the region it was asked for, and SetMetaRgn, relative to the device origin
     bool has_within = false;
     bool whole = false, clip_children = false, clip_siblings = true;
     u64 layout = ~0ull;  // layout_generation the above was computed for
     i32 top_x = 0, top_y = 0;  // surface origin on the screen
     bool memory = false;
+    bool records = false;  // of a metafile: gdi32 writes down what is drawn, and asks here for where that was
     u64 bitmap = 0;  // selected bitmap of a memory DC
     u64 font = 0;    // selected font
     u64 palette = 0; // selected palette, only where the screen has one
     float world[6] = {1, 0, 0, 1, 0, 0};  // XFORM; its translation moves what is drawn, its scale sizes text
+    // What gdi32 keeps here and only asks back (NtGdiGetAndSetDCDword): arcs go against the clock (9) at first. And the length of a
+    // mitre, as the bits of a float.
+    u32 kept[10] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1};
+    u32 miter = 0x41200000;
+    i32 pixels[2] = {}, size[2] = {};  // NtGdiSetVirtualResolution: as if the device had so many on so many millimetres, or 0
     struct Saved {
         std::vector<u8> attr;
         std::vector<Rect> region;
         bool has_region;
+        std::vector<Rect> within;
+        bool has_within;
         u64 bitmap, font;
         float world[6];
         u32 dir;
@@ -192,6 +203,8 @@ u64 attr_alloc();  // zeroed; the object's end frees it
 
 // The desktop's own bitmap, which DCs for the screen draw on.
 std::shared_ptr<Bitmap> screen();  // the desktop's own picture, which drawing on the screen changes
+u64 screen_frames();                // how many pictures the host has composed
+const u32* screen_pixels();         // the last of them, screen_w() x screen_h()
 Bitmap* shown_screen();            // with all windows on it, as reading from the screen sees it
 
 // ---- rectangle lists: regions (region.cpp) ------------------------------------------------

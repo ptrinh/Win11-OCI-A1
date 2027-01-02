@@ -29,7 +29,7 @@ void session_init(int screen_w, int screen_h, const std::string& socket, const s
 u32 session_processors(u32 found);
 // Descriptors of the session that a child kernel keeps (fixed numbers).
 constexpr int kSessionFd = 180, kLivenessFd = 181, kFrameFd = 182, kSoundFd = 183, kZygoteFd = 184, kTimeFd = 185,
-              kSessionFdEnd = 186;
+              kCameraFd = 186, kSessionFdEnd = 187;
 // After AddressSpace::init: records the mapping, so Windows code sees it as memory.
 void session_register();
 

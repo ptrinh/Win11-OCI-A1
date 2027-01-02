@@ -3,6 +3,8 @@
 // for names, sizes and attributes works as for any other file, and needs no space. Reading reads from the image; a file
 // that is mapped, as programs are, is copied first.
 #pragma once
+#include <unistd.h>
+
 #include <optional>
 #include <string>
 
@@ -24,7 +26,8 @@ std::optional<Disc> disc_info();          // what is mounted
 NTSTATUS disc_mount(const std::string& image);
 NTSTATUS disc_mount_usb(const std::string& abstract_socket);
 NTSTATUS disc_eject();
-inline bool present(const Volume& v) { return v.listed && (!v.optical || disc_info()); }
+// A drive for discs is there while it has one, that of a card while the host has its folder.
+inline bool present(const Volume& v) { return v.listed && (v.optical ? disc_info().has_value() : !v.removable || access(v.host.c_str(), F_OK) == 0); }
 
 // Reads a file of the disc. False if f is an ordinary file, to be read as any other.
 bool disc_read(File& f, void* to, size_t len, u64 at, ssize_t& got);  // got -1 and errno, as pread

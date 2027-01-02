@@ -37,6 +37,7 @@ GUARDED = {
     "android/view/WindowInsets$Type.systemBars()I",
     "android/app/UiModeManager.setApplicationNightMode(I)V",
     "android/os/Environment.isExternalStorageManager()Z",
+    "android/os/storage/StorageVolume.getDirectory()Ljava/io/File;",
     "android/os/Build.SOC_MANUFACTURER",
     "android/os/Build.SOC_MODEL",
     "android/app/ActivityManager.getHistoricalProcessExitReasons(Ljava/lang/String;II)Ljava/util/List;",

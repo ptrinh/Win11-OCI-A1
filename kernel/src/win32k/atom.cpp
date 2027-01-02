@@ -190,6 +190,11 @@ NTSYS(NtQueryInformationAtom) {
 
 // ---- win32k's ----------------------------------------------------------------------------
 
+u32 clipboard_format(const std::u16string& name) {
+    u16 a = 0;
+    return nt_success(atom_add(user_atoms(), name, a)) ? a : 0;
+}
+
 // NtUserRegisterWindowMessage(PUNICODE_STRING) -> message number (an atom), 0 on failure
 NTSYS(NtUserRegisterWindowMessage) {
     u16 a = 0;

@@ -4,15 +4,23 @@
 
 #include <shellapi.h>
 
+#include <algorithm>
 #include <atomic>
 #include <map>
 #include <mutex>
 #include <string>
 #include <tuple>
 
+#include "switcher.hpp"
 #include "texts.hpp"
 
 namespace ui {
+
+void slide_panel(const Canvas &panel, HWND window, int x, int bottom, ULONGLONG opened) {
+    const float left = 1 - std::min<float>(1, static_cast<float>(GetTickCount64() - opened) / kSlideTime);
+    panel.show(window, x, bottom - px(12) - panel.height + static_cast<int>(left * left * px(24)),
+               255 - static_cast<int>(left * 150));
+}
 
 static std::atomic<int> g_dpi{96};
 static LOGFONTW g_base;
@@ -212,6 +220,7 @@ void run_dialog(HWND owner) {
 
 HANDLE end_session(bool restart) {
     HANDLE t = CreateThread(nullptr, 0, [](void *restart) -> DWORD {
+        switcher::restore_all_desktops();  // the programs there are asked, too, and may have something to show
         // A program that has something to save says no, and asks its user.
         HWND no = nullptr;
         EnumWindows([](HWND w, LPARAM p) -> BOOL {

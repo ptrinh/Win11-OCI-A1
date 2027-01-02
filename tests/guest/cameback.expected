@@ -1,0 +1,5 @@
+first: the window in front, the window heard last that it is active, its thread says active
+came back: the window in front, the window heard last that it is active, its thread says active
+left: the other in front, the window heard last that it is not active, its thread says not active
+again: the window in front, the window heard last that it is active, its thread says active
+[exit 0]

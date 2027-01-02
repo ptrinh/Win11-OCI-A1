@@ -1,0 +1,4 @@
+LIBRARY pntcapture.dll
+EXPORTS
+    DllCanUnloadNow = PntCanUnloadNow
+    DllGetActivationFactory = PntGetActivationFactory

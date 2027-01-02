@@ -17,6 +17,7 @@
 #include "../boot.hpp"
 #include "../log.hpp"
 #include "../nls.hpp"
+#include "fontcode.hpp"
 
 namespace pn::win32k {
 
@@ -72,13 +73,13 @@ std::shared_ptr<FontFile> FontFile::open(const std::string& host_path, u32 face_
     f->post = post;
     f->italic = (f->u16_(head + 44) & 2) != 0;
     if (name) f->read_names(name);
-    f->units_per_em = f->u16_(head + 18);
+    f->units_per_em = std::max<u16>(1, f->u16_(head + 18));
+    f->max_advance = f->i16_(head + 40) - f->i16_(head + 36);  // Windows says the width of the box around all glyphs
     f->long_loca_ = f->i16_(head + 50) != 0;
     f->num_glyphs = maxp ? f->u16_(maxp + 4) : 0;
     f->win_ascent = f->i16_(hhea + 4);
     f->win_descent = -f->i16_(hhea + 6);
     f->line_gap = f->i16_(hhea + 8);
-    f->max_advance = f->u16_(hhea + 10);
     f->num_hmetrics_ = f->u16_(hhea + 34);
     if (os2) {
         f->avg_width = f->i16_(os2 + 2);
@@ -236,51 +237,133 @@ u32 FontFile::glyph_offset(u16 g, u32& len) const {
     return glyf_ + a;
 }
 
+i32 FontFile::advance_at(u16 g, i32 em) const {
+    u32 at, len;
+    if (em > 255 || g >= num_glyphs || !table(0x68646d78, at, len)) return -1;  // hdmx
+    const u32 n = u16_(at + 2), size = u32_(at + 4);
+    if (size < 2u + num_glyphs || u64(n) * size + 8 > len) return -1;
+    for (u32 i = 0, r = at + 8; i < n; ++i, r += size)
+        if (b(r) == em) return b(r + 2 + g);
+    return -1;
+}
+
+// Pixels per font unit as Windows counts them, in 65536ths: where a half falls shows that it rounds here and then again.
+static i64 scale_of(i64 pixels, i64 units) { return (pixels * 0x10000 + units / 2) / units; }
+static i32 scaled(i32 units, i64 scale) { return static_cast<i32>((units * scale + 0x8000) >> 16); }
+
+FontFile::Size FontFile::size_for(i32 height) const {
+    const i64 of = height < 0 ? units_per_em : std::max(1, win_ascent + win_descent), h = height < 0 ? -i64(height) : height;
+    Size s;
+    s.scale = scale_of(h, of);
+    s.em = height < 0 ? -height : std::max(2, scaled(units_per_em, s.scale));
+    s.ascent = scaled(win_ascent, s.scale);
+    s.descent = scaled(win_descent, s.scale);
+    u32 v, len;
+    if (!table(0x56444d58, v, len)) return s;  // VDMX: how far up and down glyphs go at each size
+    // With such a table the size in proportion is the largest whose line, rounded, is not higher.
+    if (height > 0) s.em = static_cast<i32>((h * units_per_em + (units_per_em + 1) / 2 - 1) / of);
+    const u32 ratios = u16_(v + 4);
+    for (u32 i = 0; i < ratios; ++i) {
+        // For the characters of Windows, and for pixels as wide as they are high: 0, 0, 0 is for all.
+        const u32 r = v + 6 + 4 * i;
+        const u8 x = b(r + 1), from = b(r + 2), to = b(r + 3);
+        if (b(r) != 1 || !((!x && !from && !to) || (x && from <= x && x <= to))) continue;
+        const u32 group = v + u16_(v + 6 + 4 * ratios + 2 * i), n = u16_(group);
+        // The size that is as high as asked for. Else the last one that is lower, unless the table leaves out the next: between the
+        // two it is the one in proportion.
+        i32 low = 0, high = 0x10000;
+        u32 found = 0, lower = 0;
+        for (u32 e = group + 4; e < group + 4 + 6 * n && e + 6 <= v + len && !found; e += 6) {
+            const i32 em = u16_(e), h = i16_(e + 2) - i16_(e + 4);
+            if (height < 0 ? em == -height : h == height) found = e;
+            else if (height > 0 && h < height && high == 0x10000) low = em, lower = e;
+            else if (height > 0) high = std::min(high, em);
+        }
+        if (height > 0 && !found) {
+            if (lower && (high == low + 1 || (high == 0x10000 && s.em <= low))) found = lower;
+            else s.em = std::max(low + 1, std::min(s.em, high - 1));
+        }
+        if (found) s = {u16_(found), i16_(found + 2), -i16_(found + 4), 0};
+        break;
+    }
+    s.em = std::max(1, s.em);
+    s.scale = scale_of(s.em, units_per_em);
+    return s;
+}
+
 i32 FontFile::advance_units(u16 g) const {
     if (!num_hmetrics_) return units_per_em / 2;
     u16 i = g < num_hmetrics_ ? g : num_hmetrics_ - 1;
     return u16_(hmtx_ + 4 * i);
 }
 
+i32 FontFile::left_units(u16 g) const {
+    return g < num_hmetrics_ ? i16_(hmtx_ + 4 * g + 2) : i16_(hmtx_ + 4 * num_hmetrics_ + 2 * (g - num_hmetrics_));
+}
+
+u32 FontFile::points(u32 o, std::vector<Point>& pts, std::vector<u16>& last) const {
+    i16 ncont = i16_(o);
+    u32 ends = o + 10;
+    u16 npts = ncont ? u16_(ends + 2 * (ncont - 1)) + 1 : 0;
+    u32 code = ends + 2 * ncont + 2;
+    u32 p = code + u16_(code - 2);
+    std::vector<u8> flags(npts);
+    for (u16 i = 0; i < npts;) {
+        u8 fl = b(p++);
+        flags[i++] = fl;
+        if (fl & 8) {
+            u8 rep = b(p++);
+            while (rep-- && i < npts) flags[i++] = fl;
+        }
+    }
+    pts.resize(npts);
+    i32 v = 0;
+    for (u16 i = 0; i < npts; ++i) {
+        u8 fl = flags[i];
+        if (fl & 2) { u8 d = b(p++); v += (fl & 0x10) ? d : -i32(d); }
+        else if (!(fl & 0x10)) { v += i16_(p); p += 2; }
+        pts[i].x = static_cast<float>(v);
+        pts[i].on = fl & 1;
+    }
+    v = 0;
+    for (u16 i = 0; i < npts; ++i) {
+        u8 fl = flags[i];
+        if (fl & 4) { u8 d = b(p++); v += (fl & 0x20) ? d : -i32(d); }
+        else if (!(fl & 0x20)) { v += i16_(p); p += 2; }
+        pts[i].y = static_cast<float>(v);
+    }
+    u16 first = 0;
+    for (i16 k = 0; k < ncont; ++k) {
+        u16 end = u16_(ends + 2 * k);
+        if (end < first || end >= npts) break;
+        last.push_back(end);
+        first = end + 1;
+    }
+    return code;
+}
+
+FontFile::Part FontFile::part(u32& p) const {
+    Part r{.flags = u16_(p), .glyph = u16_(p + 2), .dx = 0, .dy = 0};
+    p += 4;
+    if (r.flags & 1) { r.dx = i16_(p); r.dy = i16_(p + 2); p += 4; }
+    else { r.dx = static_cast<int8_t>(b(p)); r.dy = static_cast<int8_t>(b(p + 1)); p += 2; }
+    auto f2dot14 = [&](u32 q) { return i16_(q) / 16384.0f; };
+    if (r.flags & 8) { r.xx = r.yy = f2dot14(p); p += 2; }
+    else if (r.flags & 0x40) { r.xx = f2dot14(p); r.yy = f2dot14(p + 2); p += 4; }
+    else if (r.flags & 0x80) { r.xx = f2dot14(p); r.xy = f2dot14(p + 2); r.yx = f2dot14(p + 4); r.yy = f2dot14(p + 6); p += 8; }
+    return r;
+}
+
 bool FontFile::outline(u16 g, std::vector<std::vector<Point>>& out, int depth) const {
     u32 len = 0;
     u32 o = glyph_offset(g, len);
     if (!len) return true;  // an empty glyph (space)
-    i16 ncont = i16_(o);
-    if (ncont >= 0) {
-        u32 ends = o + 10;
-        u16 npts = ncont ? u16_(ends + 2 * (ncont - 1)) + 1 : 0;
-        u16 ilen = u16_(ends + 2 * ncont);
-        u32 p = ends + 2 * ncont + 2 + ilen;
-        std::vector<u8> flags(npts);
-        for (u16 i = 0; i < npts;) {
-            u8 fl = b(p++);
-            flags[i++] = fl;
-            if (fl & 8) {
-                u8 rep = b(p++);
-                while (rep-- && i < npts) flags[i++] = fl;
-            }
-        }
-        std::vector<Point> pts(npts);
-        i32 v = 0;
-        for (u16 i = 0; i < npts; ++i) {
-            u8 fl = flags[i];
-            if (fl & 2) { u8 d = b(p++); v += (fl & 0x10) ? d : -i32(d); }
-            else if (!(fl & 0x10)) { v += i16_(p); p += 2; }
-            pts[i].x = static_cast<float>(v);
-            pts[i].on = fl & 1;
-        }
-        v = 0;
-        for (u16 i = 0; i < npts; ++i) {
-            u8 fl = flags[i];
-            if (fl & 4) { u8 d = b(p++); v += (fl & 0x20) ? d : -i32(d); }
-            else if (!(fl & 0x20)) { v += i16_(p); p += 2; }
-            pts[i].y = static_cast<float>(v);
-        }
+    if (i16_(o) >= 0) {
+        std::vector<Point> pts;
+        std::vector<u16> ends;
+        points(o, pts, ends);
         u16 first = 0;
-        for (i16 k = 0; k < ncont; ++k) {
-            u16 last = u16_(ends + 2 * k);
-            if (last < first || last >= npts) break;
+        for (u16 last : ends) {
             out.emplace_back(pts.begin() + first, pts.begin() + last + 1);
             first = last + 1;
         }
@@ -289,29 +372,25 @@ bool FontFile::outline(u16 g, std::vector<std::vector<Point>>& out, int depth) c
     if (depth > 8) return false;
     // A composite: other glyphs, each placed by an offset and an optional 2x2 transform.
     u32 p = o + 10;
-    for (;;) {
-        u16 fl = u16_(p), gi = u16_(p + 2);
-        p += 4;
-        float dx, dy;
-        if (fl & 1) { dx = i16_(p); dy = i16_(p + 2); p += 4; }
-        else { dx = static_cast<int8_t>(b(p)); dy = static_cast<int8_t>(b(p + 1)); p += 2; }
-        float a = 1, bb = 0, cc = 0, d = 1;
-        auto f2dot14 = [&](u32 q) { return i16_(q) / 16384.0f; };
-        if (fl & 8) { a = d = f2dot14(p); p += 2; }
-        else if (fl & 0x40) { a = f2dot14(p); d = f2dot14(p + 2); p += 4; }
-        else if (fl & 0x80) { a = f2dot14(p); bb = f2dot14(p + 2); cc = f2dot14(p + 4); d = f2dot14(p + 6); p += 8; }
+    std::vector<Part> parts;
+    do parts.push_back(part(p)); while ((parts.back().flags & 0x20) && parts.size() < 256);
+    // Where they really go is for its instructions to say, if it has some.
+    if (!depth && (parts.back().flags & 0x100)) {
+        std::call_once(code_read_, [&] { code_ = std::make_unique<FontCode>(*this); });
+        if (code_->outline(g, out)) return true;
+    }
+    for (const Part& k : parts) {
         std::vector<std::vector<Point>> part;
-        outline(gi, part, depth + 1);
-        if (!(fl & 2)) dx = dy = 0;  // point matching: not supported, placed at the origin
+        outline(k.glyph, part, depth + 1);
+        bool offset = k.flags & 2;  // otherwise point matching: not supported, placed at the origin
         for (auto& ct : part) {
             for (auto& pt : ct) {
                 float x = pt.x, y = pt.y;
-                pt.x = a * x + cc * y + dx;
-                pt.y = bb * x + d * y + dy;
+                pt.x = k.xx * x + k.yx * y + (offset ? k.dx : 0);
+                pt.y = k.xy * x + k.yy * y + (offset ? k.dy : 0);
             }
             out.push_back(std::move(ct));
         }
-        if (!(fl & 0x20)) break;
     }
     return true;
 }
@@ -384,9 +463,9 @@ void rasterize(const std::vector<Edge>& edges, i32 w, i32 h, std::vector<u8>& ou
     for (size_t i = 0; i < out.size(); ++i) out[i] = static_cast<u8>(std::min(1.0f, acc[i]) * 255.0f + 0.5f);
 }
 
-Glyph render(const FontFile& f, u16 g, float scale, bool bold, bool italic, const float* turn) {
+Glyph render(const FontFile& f, u16 g, float scale, i32 advance, bool bold, bool italic, const float* turn) {
     Glyph gl;
-    gl.advance = static_cast<i32>(std::lround(f.advance_units(g) * scale)) + (bold ? 1 : 0);
+    gl.advance = advance + (bold ? 1 : 0);
     std::vector<std::vector<FontFile::Point>> contours;
     f.outline(g, contours);
     if (contours.empty()) return gl;
@@ -504,7 +583,7 @@ std::shared_ptr<FontFile> load(const char* file, u32 index) {
     for (auto& have : all_fonts()) {
         std::string base = have->path.substr(have->path.rfind('/') + 1);
         for (auto& ch : base) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-        if (base == name && have->index == index && !have->removed) f = have;
+        if (base == name && have->index == index && have->there()) f = have;
     }
     if (!f) PN_INFO("[font] cannot load %s", file);
     g_files[key] = f;
@@ -576,8 +655,12 @@ const Glyph& FontInstance::glyph_by_id(u16 id) {
     auto it = cache.find(id);
     if (it != cache.end()) return it->second;
     const LinkedGlyph other = is_linked(id) ? linked_glyph(id) : LinkedGlyph{nullptr, 0};
-    Glyph gl = other.file ? render(*other.file, other.glyph, static_cast<float>(em) / other.file->units_per_em, bold_synth, italic, turn)
-                      : render(*file, id, scale, bold_synth, italic && !file->italic, turn);
+    const FontFile& f = other.file ? *other.file : *file;
+    const u16 g = other.file ? other.glyph : id;
+    const float k = other.file ? static_cast<float>(em) / f.units_per_em : scale;
+    i32 advance = own_widths ? f.advance_at(g, em) : -1;
+    if (advance < 0) advance = static_cast<i32>((i64(2) * f.advance_units(g) * em + f.units_per_em) / (2 * f.units_per_em));
+    Glyph gl = render(f, g, k, advance, bold_synth, italic && (other.file || !f.italic), turn);
     return cache.emplace(id, std::move(gl)).first->second;
 }
 
@@ -613,31 +696,41 @@ static std::vector<std::shared_ptr<FontFile>>& font_list() {
             for (u32 i = 1; i < count && i < 16; ++i)
                 if (auto f = FontFile::open(rp.host + "/" + n, i)) fonts.push_back(f);
         }
+        for (auto& f : fonts) f->windows = true;
     });
     return fonts;
 }
 const std::vector<std::shared_ptr<FontFile>>& all_fonts() { return font_list(); }
 
-int add_fonts(const std::string& host_path) {
-    static std::mutex mu;
-    std::lock_guard lk(mu);
+static std::mutex g_added_mu;
+
+int add_fonts(const std::string& host_path, u32 flags) {
+    std::lock_guard lk(g_added_mu);
     auto& list = font_list();
+    const u32 way = flags >> 4 & 3;
     int n = 0;
     for (auto& f : list)
-        if (f->path == host_path) f->removed = false, ++n;
+        if (f->path == host_path) ++f->added[way], ++n;
     if (n) return n;
     auto first = FontFile::open(host_path, 0);
     if (!first || !first->num_glyphs || first->families.empty()) return 0;
     const u32 count = first->u32_(0) == 0x74746366 ? std::min(first->u32_(8), 16u) : 1;
     for (u32 i = 0; i < count && list.size() < list.capacity(); ++i)
-        if (auto f = i ? FontFile::open(host_path, i) : first) list.push_back(f), ++n;
+        if (auto f = i ? FontFile::open(host_path, i) : first) ++f->added[way], list.push_back(f), ++n;
     return n;
 }
 
-bool remove_fonts(const std::string& host_path) {
+// A font goes when it was taken back as often as it was added, in the same way. Those of Windows stay: the folder of the fonts
+// adds and takes back each of them for its picture.
+bool remove_fonts(const std::string& host_path, u32 flags) {
+    std::lock_guard lk(g_added_mu);
+    const u32 way = flags >> 4 & 3;
     bool any = false;
-    for (auto& f : font_list())
-        if (f->path == host_path && !f->removed.exchange(true)) any = true;
+    for (auto& f : font_list()) {
+        if (f->path != host_path) continue;
+        if (f->added[way] > 0) --f->added[way], any = true;
+        else if (way & 2 && f->added[way & 1] > 0) any = true;  // FR_NOT_ENUM, but it was added without: nothing happens, and it is no error
+    }
     return any;
 }
 
@@ -658,7 +751,7 @@ static std::shared_ptr<FontFile> find_family(const std::u16string& name, i32 wei
     int best_score = 0;
     std::u16string want = upcase(name[0] == u'@' ? name.substr(1) : name);
     for (auto& f : all_fonts()) {
-        if (f->removed) continue;
+        if (!f->there()) continue;
         bool match = upcase(f->full) == want;
         for (auto& n : f->families) match = match || upcase(n) == want;
         if (!match) continue;
@@ -672,7 +765,7 @@ static std::shared_ptr<FontFile> find_family(const std::u16string& name, i32 wei
 }
 
 std::shared_ptr<FontInstance> font_instance(const std::u16string& face, i32 height, i32 weight, bool italic,
-                                            bool underline, bool strikeout, u8 charset) {
+                                            bool underline, bool strikeout, u8 charset, bool own_widths) {
     if (weight == 0) weight = 400;
     std::shared_ptr<FontFile> f = face.empty() ? nullptr : find_family(face, weight, italic);
     if (!f) {
@@ -684,26 +777,23 @@ std::shared_ptr<FontInstance> font_instance(const std::u16string& face, i32 heig
     if (!f) return nullptr;
     std::string key = f->path + "#" + std::to_string(f->index) + "/" + std::to_string(height) + "/" +
                       std::to_string(weight) + (italic ? "i" : "") + (underline ? "u" : "") + (strikeout ? "s" : "") +
-                      "/" + std::to_string(charset);  // the character set is the instance's, not the face's
+                      "/" + std::to_string(charset) + (own_widths ? "" : "p");  // the character set is the instance's, not the face's
     std::lock_guard lk(g_mu);
     auto it = g_instances.find(key);
     if (it != g_instances.end()) return it->second;
     auto in = std::make_shared<FontInstance>();
     in->file = f;
     in->face = face;
-    i32 cell_units = f->win_ascent + f->win_descent;
-    if (height == 0) height = -12;
-    float em;
-    if (height < 0) em = static_cast<float>(-height);
-    else em = static_cast<float>(height) * f->units_per_em / std::max(1, cell_units);
-    in->scale = em / f->units_per_em;
-    in->em = static_cast<i32>(std::lround(em));
-    in->ascent = static_cast<i32>(std::lround(f->win_ascent * in->scale));
-    in->descent = static_cast<i32>(std::lround(f->win_descent * in->scale));
+    const FontFile::Size size = f->size_for(height ? height : -12);
+    in->em = size.em;
+    in->scale = static_cast<float>(size.em) / f->units_per_em;
+    in->ascent = size.ascent;
+    in->descent = size.descent;
+    in->own_widths = own_widths;
     in->internal_leading = std::max(0, in->ascent + in->descent - in->em);
-    in->external_leading = std::max(0, static_cast<i32>(std::lround(f->line_gap * in->scale)));
-    in->ave_width = std::max(1, static_cast<i32>(std::lround(f->avg_width * in->scale)));
-    in->max_width = std::max(in->ave_width, static_cast<i32>(std::lround(f->max_advance * in->scale)));
+    in->external_leading = std::max(0, scaled(f->line_gap, size.scale));
+    in->ave_width = std::max(1, scaled(f->avg_width, size.scale));
+    in->max_width = std::max(in->ave_width, scaled(f->max_advance, size.scale));
     in->weight = weight;
     in->bold_synth = weight >= 600 && f->weight_class < 600;
     in->italic = italic;

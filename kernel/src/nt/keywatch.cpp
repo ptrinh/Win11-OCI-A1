@@ -47,10 +47,11 @@ std::condition_variable g_wanted;
 
 void finish(Request& r, NTSTATUS s) {  // wait_mutex not held
     std::lock_guard lk(wait_mutex());
+    const u64 own = r.apc ? r.iosb.own() : 0;
     r.iosb.put(s, 0);
     if (r.event) r.event->set(true);
     if (r.apc)
-        if (auto th = r.thread.lock()) th->apcs.push_back(Apc{r.apc, r.context, r.iosb.at, 0});
+        if (auto th = r.thread.lock()) th->apcs.push_back(Apc{r.apc, r.context, own, 0}), wake_thread(*th);
     r.done = true;
     wake_waiters();
 }

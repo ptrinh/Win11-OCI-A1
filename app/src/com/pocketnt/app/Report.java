@@ -240,7 +240,7 @@ final class Report {
         line(b, "Screen", m.widthPixels + " x " + m.heightPixels + ", " + m.densityDpi + " dpi");
         line(b, "Windows", !kernel.installed() ? "not installed" : prefs.getString("windows version", "version not noted") + ", "
                 + prefs.getString("windows language", "?")
-                + (kernel.hasDriveD() ? ", with drive D:" : ""));
+                + (kernel.hasDriveD() ? ", with drive " + String.join(":, ", kernel.drives().keySet()) + ":" : ""));
         String setup = prefs.getString("setup story", "");
         if (!setup.isEmpty() && !setup.equals("done")) line(b, "Setup", setup);
         line(b, "Session", kernel.story());
@@ -462,8 +462,8 @@ final class Report {
     private static final Pattern WEB = Pattern.compile("(?i)(https?|ftp)://[^\\s\"'<>]*"),
             MAIL = Pattern.compile("[\\w.+-]+@[\\w-]+\\.[\\w.-]+"),
             OWN = Pattern.compile("(?i)(Users[\\\\/]+user[\\\\/]+(?:Desktop|Documents|Downloads|Pictures|Music|Videos))[\\\\/]" + REST),
-            DRIVE = Pattern.compile("(?i)\\bD:[\\\\/]" + REST),
-            STORAGE = Pattern.compile("(/storage/emulated/\\d+|/sdcard)/" + REST);
+            DRIVE = Pattern.compile("(?i)\\b([DF-H]):[\\\\/]" + REST),
+            STORAGE = Pattern.compile("(/storage/emulated/\\d+|/storage/[\\w-]+|/sdcard)/" + REST);
 
     /** Without the names of the user's files, web addresses and mail addresses. A log has a hundred thousand lines, and most have none. */
     static String clean(String s) {
@@ -471,7 +471,7 @@ final class Report {
         if (s.indexOf('@') >= 0) s = MAIL.matcher(s).replaceAll("...@...");
         if (s.indexOf(':') >= 0 || s.indexOf('\\') >= 0 || s.indexOf('/') >= 0) {
             if (has(s, "user")) s = OWN.matcher(s).replaceAll("$1/...");
-            if (has(s, "d:")) s = DRIVE.matcher(s).replaceAll("D:/...");
+            if (has(s, "d:") || has(s, "f:") || has(s, "g:") || has(s, "h:")) s = DRIVE.matcher(s).replaceAll("$1:/...");
             if (s.contains("/storage/") || s.contains("/sdcard")) s = STORAGE.matcher(s).replaceAll("$1/...");
         }
         return s;

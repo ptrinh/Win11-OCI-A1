@@ -174,11 +174,12 @@ u32 write_changes(const Watch& w, const Request& r, const std::vector<Change>& c
 void finish(Request& r, NTSTATUS s, u64 info) {  // wait_mutex not held
     auto f = r.file.lock();
     std::lock_guard lk(wait_mutex());
+    const u64 own = r.apc ? r.iosb.own() : 0;
     r.iosb.put(s, info);
     if (r.event) r.event->set(true);
     if (f) f->io_done = true;
     if (r.apc) {
-        if (auto th = r.thread.lock()) th->apcs.push_back(Apc{r.apc, r.context, r.iosb.at, 0});
+        if (auto th = r.thread.lock()) th->apcs.push_back(Apc{r.apc, r.context, own, 0}), wake_thread(*th);
     } else if (r.port && r.context) {
         iocp_post(r.port.get(), r.port_key, r.context, s, info);
     }

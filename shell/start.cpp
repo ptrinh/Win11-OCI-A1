@@ -23,7 +23,6 @@ static constexpr UINT kFound = WM_APP;  // lParam: the programs
 static constexpr UINT kBack = WM_APP + 1;  // to the front again
 static ULONGLONG g_begun;
 static constexpr UINT_PTR kSlide = 1, kGlide = 2;
-static constexpr ULONGLONG kSlideTime = 100;  // ms
 
 static HWND g_window;
 static bool g_shown, g_looking;
@@ -56,17 +55,10 @@ struct Item {
 static std::vector<Item> g_items;
 static int g_pinned_title = -1, g_new_title = -1, g_apps_title = -1;
 
-static SIZE size() {
-    RECT work = ui::work_area();
-    int w = px(600), h = px(620), gap = px(12);
-    return {std::min<int>(w, work.right - work.left - 2 * gap), std::min<int>(h, work.bottom - work.top - 2 * gap)};
-}
-static RECT search_box() { return {px(28), px(20), size().cx - px(28), px(56)}; }
-static RECT view() { return {px(12), px(68), size().cx - px(12), size().cy - px(56)}; }
-static RECT power_button() {
-    SIZE s = size();
-    return {s.cx - px(68), s.cy - px(48), s.cx - px(28), s.cy - px(8)};
-}
+static SIZE g_size;  // of the menu. Only layout() measures it: the screen can change at any time, also in the middle of a drawing
+static RECT search_box() { return {px(28), px(20), g_size.cx - px(28), px(56)}; }
+static RECT view() { return {px(12), px(68), g_size.cx - px(12), g_size.cy - px(56)}; }
+static RECT power_button() { return {g_size.cx - px(68), g_size.cy - px(48), g_size.cx - px(28), g_size.cy - px(8)}; }
 
 static int index_of(const std::wstring &path) {
     for (int by = 0; by < 3; by++)
@@ -89,6 +81,9 @@ static int found_at(const std::wstring &name) {
 }
 
 static void layout() {
+    const RECT work = ui::work_area();
+    const int gap = px(12);
+    g_size = {std::min<int>(px(600), work.right - work.left - 2 * gap), std::min<int>(px(620), work.bottom - work.top - 2 * gap)};
     g_items.clear();
     g_list_old = true;
     RECT v = view();
@@ -210,7 +205,7 @@ static void paint_list() {
 
 // What is around the list.
 static void paint_frame() {
-    const SIZE s = size();
+    const SIZE s = g_size;
     const RECT v = view();
     if (!g_frame || g_frame->width != s.cx || g_frame->height != s.cy) g_frame = std::make_unique<Canvas>(s.cx, s.cy);
     Canvas &c = *g_frame;
@@ -243,17 +238,15 @@ static void paint_frame() {
 // Where the menu is while it slides in.
 static void place() {
     if (!g_shown || !g_frame) return;
-    const float left = 1 - std::min<float>(1, static_cast<float>(GetTickCount64() - g_opened) / kSlideTime);
     const RECT work = ui::work_area();
     const int side = (Canvas::from_right ? GetSystemMetrics(SM_CXSCREEN) - work.right : work.left) + px(12);  // that the taskbar begins at
     const int x = taskbar::in_the_middle() ? std::max<int>(side, (work.left + work.right - g_frame->width) / 2) : side;
-    g_frame->show(g_window, x, work.bottom - px(12) - g_frame->height + static_cast<int>(left * left * px(24)),
-                  255 - static_cast<int>(left * 150));
+    ui::slide_panel(*g_frame, g_window, x, taskbar::start_on_bar() ? work.bottom + px(12) : work.bottom, g_opened);
 }
 
 static void draw() {
     if (!g_shown) return;
-    const SIZE s = size();
+    const SIZE s = g_size;
     if (g_frame_old || !g_frame || g_frame->width != s.cx || g_frame->height != s.cy) paint_frame();
     paint_list();
     const RECT v = view();
@@ -335,7 +328,7 @@ static void show() {
     ShowWindow(g_window, SW_SHOW);
     SetForegroundWindow(g_window);
     SetFocus(g_window);
-    SetTimer(g_window, kSlide, 15, nullptr);
+    SetTimer(g_window, kSlide, ui::kSlideTick, nullptr);
     // What was installed since the list was made: it is there in a moment, in this menu. Also the first time, which may be long
     // after the desktop came up, and is where somebody looks for the program they have just installed.
     look();
@@ -422,22 +415,29 @@ static void typed_changed() {
 
 static void item_menu(int item, POINT at) {
     const int program = g_items[item].program;
-    auto pinned = std::find_if(g_pins.begin(), g_pins.end(), [&](const std::wstring &p) { return index_of(p) == program; });
+    const programs::Program p = g_all[program];
+    auto pinned = std::find_if(g_pins.begin(), g_pins.end(), [&](const std::wstring &q) { return index_of(q) == program; });
+    const bool can_bar = !p.path.empty() && p.place.empty();
+    const bool on_bar = can_bar && taskbar::is_pinned(p.path, p.target);
     HMENU menu = ui::popup_menu();
     AppendMenuW(menu, MF_STRING, 1, ui::word(pinned == g_pins.end() ? ui::Word::Pin : ui::Word::Unpin));
+    if (can_bar) AppendMenuW(menu, MF_STRING, 4, text_of(on_bar ? Text::UnpinFromTaskbar : Text::PinToTaskbar));
     AppendMenuW(menu, MF_STRING, 2, ui::word(ui::Word::ToDesktop));
-    if (programs::can_limit(g_all[program])) AppendMenuW(menu, MF_STRING, 3, text_of(Text::NoAdmin));
+    if (programs::can_limit(p)) AppendMenuW(menu, MF_STRING, 3, text_of(Text::NoAdmin));
     UINT command = TrackPopupMenu(menu, Canvas::menu(TPM_RETURNCMD), at.x, at.y, 0, g_window, nullptr);
     DestroyMenu(menu);
+    if (command == 4) {
+        taskbar::toggle_pin(p.path, p.name, p.target);
+        return;
+    }
     if (command == 3) {
-        const programs::Program p = g_all[program];
         hide();
         return programs::start_limited(p);
     }
-    if (command == 2) programs::to_desktop(g_all[program]);
+    if (command == 2) programs::to_desktop(p);
     if (command != 1) return;
-    if (pinned == g_pins.end()) g_pins.push_back(g_all[program].path);
-    else std::erase_if(g_pins, [&](const std::wstring &p) { return index_of(p) == program; });
+    if (pinned == g_pins.end()) g_pins.push_back(p.path);
+    else std::erase_if(g_pins, [&](const std::wstring &q) { return index_of(q) == program; });
     programs::set_pins(g_pins);
     layout();
     draw();
@@ -473,7 +473,7 @@ static LRESULT CALLBACK proc(HWND w, UINT msg, WPARAM wp, LPARAM lp) {
         }
         case WM_TIMER:
             if (wp == kSlide) {
-                if (GetTickCount64() - g_opened >= kSlideTime) KillTimer(w, kSlide);
+                if (GetTickCount64() - g_opened >= ui::kSlideTime) KillTimer(w, kSlide);
                 place();
             } else if (wp == kGlide) {
                 const DWORD now = GetTickCount(), past = std::min<DWORD>(now - g_last_time, 50);
@@ -595,5 +595,12 @@ void toggle() {
 }
 
 bool shown() { return g_shown; }
+
+void fit() {
+    if (!g_shown) return;
+    g_frame_old = true;  // the colours may be others, too
+    layout();
+    draw();
+}
 
 }

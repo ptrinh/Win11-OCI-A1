@@ -73,8 +73,8 @@ static void directdraw8(HWND w) {
     if (e >= 0) e = d->CreatePalette(DDPCAPS_8BIT | DDPCAPS_ALLOW256, colors, &palette, nullptr);
     if (e >= 0) e = front->SetPalette(palette);
     if (e < 0) return (void)printf("no palette: %lx\n", e);
-    auto show = [&](const char* what) {
-        for (int i = 0; i < 40; ++i) {
+    auto show = [&](const char* what, int frames = 40) {
+        for (int i = 0; i < frames; ++i) {
             pump();
             DDSURFACEDESC2 l{};
             l.dwSize = sizeof l;
@@ -89,7 +89,49 @@ static void directdraw8(HWND w) {
     PALETTEENTRY other{0x40, 0x50, 0x60, 0};  // as games do to fade
     palette->SetEntries(0, 7, 1, &other);
     show("  another colour");
+    show("  from the other surface", 1);  // the two take turns
     front->Release();
+    d->RestoreDisplayMode();
+    d->SetCooperativeLevel(w, DDSCL_NORMAL);
+    d->Release();
+}
+
+// One surface that is shown, and what is drawn is copied there from another, or written there at once.
+static void directdraw_copies(HWND w, DWORD bits, bool at_once, const char* what) {
+    IDirectDraw7* d = nullptr;
+    DirectDrawCreateEx(nullptr, reinterpret_cast<void**>(&d), IID_IDirectDraw7, nullptr);
+    d->SetCooperativeLevel(w, DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN);
+    HRESULT e = d->SetDisplayMode(640, 480, bits, 0, 0);
+    DDSURFACEDESC2 s{};
+    s.dwSize = sizeof s, s.dwFlags = DDSD_CAPS, s.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE;
+    IDirectDrawSurface7 *front = nullptr, *other = nullptr;
+    if (e >= 0) e = d->CreateSurface(&s, &front, nullptr);
+    s.dwFlags |= DDSD_WIDTH | DDSD_HEIGHT, s.dwWidth = 640, s.dwHeight = 480, s.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY;
+    if (e >= 0) e = d->CreateSurface(&s, &other, nullptr);
+    PALETTEENTRY colors[256]{};
+    colors[7] = {0xFF, 0, 0, 0}, colors[200] = {0, 0, 0xFF, 0};
+    IDirectDrawPalette* palette = nullptr;
+    if (e >= 0 && bits == 8) e = d->CreatePalette(DDPCAPS_8BIT | DDPCAPS_ALLOW256, colors, &palette, nullptr);
+    if (e >= 0 && bits == 8) e = front->SetPalette(palette);
+    for (int i = 0; i < 20 && e >= 0; ++i) {
+        pump();
+        auto* to = at_once ? front : other;
+        DDSURFACEDESC2 l{};
+        l.dwSize = sizeof l;
+        if (e = to->Lock(nullptr, &l, DDLOCK_WAIT, nullptr); e < 0) break;
+        for (int y = 0; y < 480; ++y)
+            for (int x = 0; x < 640; ++x) {
+                auto* row = static_cast<char*>(l.lpSurface) + y * l.lPitch;
+                if (bits == 8) row[x] = y < 240 ? 7 : 200;
+                else reinterpret_cast<WORD*>(row)[x] = y < 240 ? 0xF800 : 0x1F;
+            }
+        to->Unlock(nullptr);
+        if (!at_once) e = front->Blt(nullptr, other, nullptr, DDBLT_WAIT, nullptr);
+    }
+    if (e < 0) printf("%s: %lx\n", what, e);
+    else look(what);
+    if (other) other->Release();
+    if (front) front->Release();
     d->RestoreDisplayMode();
     d->SetCooperativeLevel(w, DDSCL_NORMAL);
     d->Release();
@@ -105,5 +147,9 @@ int main() {
     direct3d8(w, D3DSWAPEFFECT_FLIP, "Direct3D 8, flips");
     direct3d9(w);
     directdraw8(w);
+    directdraw_copies(w, 8, false, "DirectDraw, 8 bits, copied");
+    directdraw_copies(w, 8, true, "DirectDraw, 8 bits, written at once");
+    directdraw_copies(w, 16, false, "DirectDraw, 16 bits, copied");
+    directdraw_copies(w, 16, true, "DirectDraw, 16 bits, written at once");
     printf("back at %s\n", GetSystemMetrics(SM_CXSCREEN) > 800 ? "the own size" : "another size");
 }

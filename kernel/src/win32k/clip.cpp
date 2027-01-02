@@ -113,7 +113,19 @@ void region_changed(Region& r) {
     *gp<Rect>(r.user + 8) = bounds(r.rects);
 }
 
+// Every process reads the handle in the window's record, and a window moves without a word to them: no region is kept for it, the
+// handle names the window. 0x80 marks the objects that are always there, and there is no region among those.
+constexpr u64 kShapeType = GDI_REGION | 0x80;
+u64 shape_handle(u64 hwnd) { return (hwnd & 0xFFFF) | kShapeType << 16 | (hwnd >> 16 & 0xFF) << 24; }
+
 std::shared_ptr<Region> get_region(u64 h) {
+    if ((h >> 16 & 0xFF) == kShapeType) {
+        Window* w = window(h & 0xFFFF);
+        if (!w || !w->has_shape || shape_handle(w->hwnd) != (h & 0xFFFFFFFF)) return nullptr;
+        auto g = std::make_shared<Region>();
+        g->rects = shifted(Rects(w->shape.begin(), w->shape.end()), w->rect().left, w->rect().top);
+        return g;
+    }
     auto r = gdi_get_as<Region>(h, GDI_REGION);
     if (r && r->user && (*gp<u32>(r->user) & kRegionDirty)) {
         Rect box = *gp<Rect>(r->user + 8);
@@ -270,6 +282,22 @@ NTSYS(NtGdiOffsetClipRgn) {
     if (!d) return 0;
     if (d->has_region) set_clip(*d, shifted(d->region, d->mirrored() ? -i32(c.arg32(1)) : i32(c.arg32(1)), i32(c.arg32(2))));
     dc_get(d->handle);
+    return kind(d->clips);
+}
+
+// NtGdiSetMetaRgn(hdc): the clip region becomes a limit of its own, which the next one is within, until RestoreDC. Whoever plays a
+// metafile starts with it, so that what is played cannot draw outside.
+NTSYS(NtGdiSetMetaRgn) {
+    auto d = dc_get(c.arg(0));
+    if (!d) return 0;
+    if (d->has_region) {
+        d->within = d->has_within ? intersect_all(d->within, d->region) : d->region;
+        d->has_within = true;
+        d->region.clear();
+        d->has_region = false;
+        d->layout = ~0ull;
+        d = dc_get(c.arg(0));
+    }
     return kind(d->clips);
 }
 

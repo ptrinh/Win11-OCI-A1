@@ -25,6 +25,7 @@ Direct3D 9, 16 bits: 1
   back: 1
 DXGI lists modes, RGBA: 1
 DXGI lists modes, BGRA: 1
+DXGI lists modes, 10 bits: 1
   the screen: 1
   the picture: 1
   back: 1

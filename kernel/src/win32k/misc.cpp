@@ -225,6 +225,7 @@ NTSYS(NtUserCreateAcceleratorTable) {
     }
     u64 obj = heap_alloc(0x10);
     u64 h = handle_alloc(TYPE_ACCELTABLE, obj, w32(c).tid);
+    if (!h) return heap_free(obj), set_last_error(c, 1158), 0;
     *gp<u64>(obj) = h;
     accels()[h] = AccelTable{current_pid(), svector<Accel>(v.begin(), v.end())};
     return h;
@@ -510,7 +511,7 @@ NTSYS(NtUserChildWindowFromPointEx) {
     if (!in(w->client())) return 0;
     u32 fl = c.arg32(2);
     for (Window* k = w->first_child(); k; k = k->next()) {
-        if (!in(k->rect()) || ((fl & 1) && !k->visible()) || ((fl & 2) && (k->style() & WS_DISABLED)) ||
+        if (!in_window(k, x, y) || ((fl & 1) && !k->visible()) || ((fl & 2) && (k->style() & WS_DISABLED)) ||
             ((fl & 4) && (k->exstyle() & WS_EX_TRANSPARENT)))
             continue;
         return k->hwnd;
@@ -522,12 +523,10 @@ NTSYS(NtUserRealChildWindowFromPoint) {
     if (!w) return 0;
     i32 x, y;
     split_point(c.arg(1), x, y);
-    x = screen_x(w, x);
+    x += w->client().left;  // from the left in a mirrored window too, unlike above
     y += w->client().top;
-    for (Window* k = w->first_child(); k; k = k->next()) {
-        const Rect& r = k->rect();
-        if (k->visible() && x >= r.left && x < r.right && y >= r.top && y < r.bottom) return k->hwnd;
-    }
+    for (Window* k = w->first_child(); k; k = k->next())
+        if (k->visible() && in_window(k, x, y)) return k->hwnd;
     return w->hwnd;
 }
 
@@ -649,10 +648,12 @@ NTSYS(NtUserEndDeferWindowPosEx) {
 NTSYS(NtUserSetLayeredWindowAttributes) {
     Window* w = window(c.arg(0));
     if (!w) return 0;
+    const bool framed = w->opaque_frame();
     w->colorkey = to_pixel(c.arg32(1) & 0xFFFFFF);
     w->alpha = (c.arg32(3) & 2) ? static_cast<u8>(c.arg32(2)) : 255;
     w->layered = static_cast<u8>(0x80 | (c.arg32(3) & 3) | 8);
     if (w->own_picture) w->own_picture = false, ++layout_generation();  // its DCs draw again
+    if (framed != w->opaque_frame() && w->top_level() && (w->style() & WS_CAPTION) == WS_CAPTION) draw_frame(w);
     damage(w);
     return 1;
 }
@@ -708,16 +709,26 @@ NTSYS(NtUserSetWindowRgn) {
     if (!w) return 0;
     auto r = get_region(c.arg(1));
     damage(w);
+    Rects less = w->top_level() ? Rects{} : window_extent(w);
     w->has_shape = r != nullptr;
     w->shape.clear();
     if (r) w->shape.assign(r->rects.begin(), r->rects.end());
     if (mirrored(w))
         for (Rect& k : w->shape) k = Rect{w->rect().width() - k.right, k.top, w->rect().width() - k.left, k.bottom};
+    w->f<u64>(wnd::shape) = r ? shape_handle(w->hwnd) : 0;
     ++layout_generation();
     damage(w);
     // The window hears of it as of a new frame, and is asked anew how much of it the client area takes: LINE takes its title bar away then.
     set_window_pos(c, w, 0, 0, 0, 0, 0, 0x37 /*NOSIZE, NOMOVE, NOZORDER, NOACTIVATE, FRAMECHANGED*/ | (c.arg32(2) ? 0 : 0x8 /*NOREDRAW*/));
-    if (!w->dead && (c.arg32(2) || w->top_level())) invalidate(w, nullptr, true, true);  // more of it may be seen now
+    if (w->dead) return 1;
+    if (c.arg32(2) || w->top_level()) invalidate(w, nullptr, true, true);  // more of it may be seen now
+    // What is behind a child shows where that is no more.
+    if (!less.empty())
+        for (const Rect& k : window_extent(w)) subtract(less, k);
+    if (c.arg32(2) && !less.empty() && w->visible()) {
+        const Rect gone = bounds(less);
+        invalidate(w->parent(), &gone, true, true);
+    }
     return 1;
 }
 NTSYS(NtUserGetWindowRgnEx) {
@@ -762,7 +773,8 @@ NTSYS(NtUserGetControlColor) {
 // NtUserGetComboBoxInfo(hwnd, COMBOBOXINFO*): the combo box answers for itself
 NTSYS(NtUserGetComboBoxInfo) {
     Window* w = window(c.arg(0));
-    return w && c.arg(1) ? send_message(c, w, 0x164 /*CB_GETCOMBOBOXINFO*/, 0, c.arg(1)) : 0;
+    if (!w) return set_last_error(c, 1400), 0;  // ERROR_INVALID_WINDOW_HANDLE
+    return c.arg(1) ? send_message(c, w, 0x164 /*CB_GETCOMBOBOXINFO*/, 0, c.arg(1)) : 0;
 }
 NTSYS(NtUserGetListBoxInfo) {
     Window* w = window(c.arg(0));
@@ -1015,13 +1027,14 @@ NTSYS(NtUserSetGestureConfig) { return 1; }
 NTSYS(NtUserPhysicalToLogicalDpiPointForWindow) { return window(c.arg(0)) != nullptr; }
 NTSYS(NtUserLogicalToPhysicalDpiPointForWindow) { return window(c.arg(0)) != nullptr; }
 NTSYS(NtUserCompositionInputSinkLuidFromPoint) { return 0; }  // there are none
-// NtUserSetWindowCompositionAttribute(hwnd, {as below}): 26 is a BOOL for a dark caption. dwmapi's DWMWA_USE_IMMERSIVE_DARK_MODE comes here too.
+// NtUserSetWindowCompositionAttribute(hwnd, {as below}): 3 is a BOOL for no motion, 26 one for a dark caption. dwmapi's DWMWA_USE_IMMERSIVE_DARK_MODE comes here too.
 NTSYS(NtUserSetWindowCompositionAttribute) {
     Window* w = window(c.arg(0));
     if (!w || !c.arg(1)) return 0;
     const u32 what = *gp<u32>(c.arg(1));
     const u64 data = *gp<u64>(c.arg(1) + 8), size = *gp<u32>(c.arg(1) + 0x10);
     PN_TRACE("[win32k] window %llx: composition attribute %u", static_cast<unsigned long long>(w->hwnd), what);
+    if (what == 3 && data && size >= 4) w->still = *gp<u32>(data) != 0;
     if (what == 26 && data && size >= 4 && w->dark != (*gp<u32>(data) != 0)) {
         w->dark = !w->dark;
         if (w->menu && !w->child()) w->ncpaint = true, invalidate(w, nullptr, false, false);  // the program paints its bar, or does no more

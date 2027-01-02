@@ -3,6 +3,7 @@
 #include <map>
 #include <memory>
 
+#include "../../../driver/common/status.hpp"
 #include "gdi.hpp"
 #include "internal.hpp"
 #include "session.hpp"
@@ -89,6 +90,7 @@ struct Window {
     bool frame_ours = true;    // WM_NCPAINT came to us; otherwise uxtheme draws the frame, but for the scroll bars
     bool nc_active = false;    // the caption shows the window as active
     bool dark = false;         // the program wants a dark caption
+    bool still = false;        // and no motion when it opens, closes or changes its size (DWMWA_TRANSITIONS_FORCEDISABLED)
     bool bar_own = false;      // it paints its menu bar itself, see menu_bar_by_program
     bool bar_asked = false;    // it is painting it
     bool dark_bars = false;    // scroll bars, see match_scroll_bars
@@ -97,6 +99,10 @@ struct Window {
     // left it transparent. Negative: everywhere.
     bool glass = false;
     Rect glass_margins;
+    // DwmEnableBlurBehindWindow: what is behind it shows through as its picture has it, whose colours are multiplied by alpha. Not
+    // through the frame, and not where it has glass.
+    bool sheer = false;
+    bool by_alpha() const { return sheer && !glass; }
     u64 menu = 0;              // HMENU of a top-level window
     u64 sysmenu = 0;           // its copy of the system menu, once asked for
     bool has_sysmenu = false;  // it was made with WS_SYSMENU: the menu stays when the style goes, and says whether it can be closed
@@ -140,6 +146,10 @@ struct Window {
     Rect& rect() const { return f<Rect>(wnd::rcWindow); }    // screen coordinates
     Rect& client() const { return f<Rect>(wnd::rcClient); }  // screen coordinates
     bool child() const { return (style() & (WS_CHILD | WS_POPUP)) == WS_CHILD; }
+    // A console uses LWA_ALPHA even at full opacity. Its ordinary GDI
+    // bitmap can use the same frame as a non-layered window.
+    bool opaque_frame() const { return !layered || (layered == 0x8A && alpha == 255 && !own_picture); }
+    bool wizard_caption() const;
     bool visible() const { return (style() & WS_VISIBLE) != 0; }
     // user32 answers GetUpdateRect itself when the window has no update region.
     void set_update(const Rect& r) {
@@ -314,6 +324,7 @@ Queue& queue_of(u32 tid);
 void queue_gone(u32 tid);  // answers those who wait for it, and forgets it
 Queue* find_queue(u32 tid);  // null when the thread has none
 void set_process_layout(u32 pid, u32 klid);  // KLID for every thread of a process
+bool layout_in_use(u32 klid);  // whether a thread has made it its own
 
 // Sends a message and returns the window procedure's result. For a window of another
 // thread it waits for that thread, answering messages sent here meanwhile.
@@ -390,7 +401,10 @@ Rect shadow_bounds(Rect r);
 void damage(Window* w);  // the whole top-level window
 // What DirectComposition shows on top of w and the windows in it, within r of the screen; `to` has the pixel at left, top in its corner.
 void lay_over(Window* w, const Rect& r, u32* to, i32 pitch, i32 left, i32 top);
+bool window_picture(Window* w, const Rect& at, u32* to, bool whole);  // all of w within `at`, a part of the screen
 // Where a window can draw: its rectangle or client area, less what covers it.
+std::vector<Rect> window_extent(Window* w);  // on the screen: all of it, or what its shape leaves
+bool in_window(Window* w, i32 x, i32 y);     // whether that point of the screen belongs to it, by its shape too
 std::vector<Rect> visible_region(Window* w, bool whole, bool clip_children, bool clip_siblings = true);
 
 // ---- DCs (dc.cpp) -------------------------------------------------------------------------
@@ -432,7 +446,10 @@ void post_quit(Call& c, i32 code);
 
 // A window procedure for callers of the other kind, ANSI or Unicode; and back.
 u64 call_proc_handle(Call& c, u64 proc, bool ansi);
+void proc_handles_gone(u32 pid);
 bool unwrap_proc(u64& proc, bool& ansi);
+u64 ansi_control_proc(Call& c, const WndClass& k);
+u64 control_proc_of_other_kind(Call& c, u64 proc, bool ansi);
 // Calls a window procedure of the calling process.
 u64 call_client_proc(Call& c, Window* w, u64 proc, bool ansi, u32 msg, u64 wp, u64 lp);
 u64 def_window_proc(Call& c, Window* w, u32 msg, u64 wp, u64 lp, bool ansi = false);
@@ -622,6 +639,10 @@ struct Display {
     u32 keyboard_notice = 0;  // KLID to show after a keyboard shortcut, under the user lock
     bool only_keyboard = false;  // Ctrl+Shift found just one keyboard for this language
     std::atomic<u32> reading{0};  // a program looks at the screen's pixels
+    // Programs record the screen or a window (nt/capture.cpp) until then, in now_ms(), and hear of each change.
+    std::atomic<u64> captured_until{0};
+    u64 changes = 1;
+    ShmEvent captured;
     std::atomic<u32> event_log{0};  // the event log service: 1 when a program wants it, 2 when it was started
     std::atomic<u32> workstation{0};  // the same for the one that knows the names of the computer and its workgroup
     std::atomic<u32> translations{0};  // the same for the one that keeps translated code
@@ -636,7 +657,9 @@ struct Display {
     std::atomic<u32> theme{0};     // the visual style: 1 wanted, 2 being loaded, 3 done
     std::atomic<u32> ending{0};    // the session: 1 shut down, 2 restart
     std::atomic<u32> networks{0};  // counts up when the phone has another network; a futex (nt/nsi.cpp)
-    std::atomic<u32> battery{0};  // percentage, then present, online, charging, discharging in bits 8..11
+    std::atomic<u32> gateway{0};   // the way out of that network, an IPv4 address as in memory; 0: not known
+    std::atomic<u32> battery{0};  // percentage, then present, online, charging, discharging, saver in bits 8..12
+    phone_status::Info phone{};   // live Android status (host.cpp -> \Device\PntAndroid)
     DisplayRequest requests[32];
     std::atomic<u32> said{0};      // `message` is for the display
     char message[4096];
@@ -681,10 +704,12 @@ private:
     State* s_;
 };
 u32 clipboard_sequence();
+u32 clipboard_format(const std::u16string& name);  // atom.cpp
 std::string clipboard_image();
 void clipboard_set_image(const std::string& line);
 bool clipboard_text(std::u16string& s);  // for the outside
 void clipboard_set_text(const std::u16string& s);
+void clipboard_set_files(const std::u16string& paths);  // one on each line
 void clipboard_gone(u32 pid);
 void cursors_gone(u32 pid);
 void menus_gone(u32 pid);

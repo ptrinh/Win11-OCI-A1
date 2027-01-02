@@ -31,6 +31,7 @@ void fill_code_page_tables(u64 psi) {
 }
 
 constexpr u32 kMaxHandles = 0x8000;
+constexpr u32 kProcessHandles = 10000;  // USERProcessHandleQuota
 constexpr u64 kDispInfoSize = 0x1000;
 
 struct Shared {
@@ -41,6 +42,9 @@ struct Shared {
     u64 desk_plain = 0;  // the same without composition, see show_composition
     u32 next_handle = 1;  // index 0 is never used: a null handle
     svector<u32> free_handles;
+    svector<u32> charged;  // for each handle the process that it counts for, or 0
+    smap<u32, u32> counts;  // of each process
+    bool told_full = false;
     u64 monitor = 0;  // the one monitor's handle
     Shared() {
         server_info = shm_alloc(srv::Size);
@@ -74,18 +78,43 @@ u64 heap_base() { return g_session_base; }
 u64 heap_alloc(u64 size) { return shm_alloc(size); }
 void heap_free(u64 p) { shm_free(p); }
 
+// What fills the table: it says so once, for the log of who reports it.
+static void tell_full(Shared& s, u32 pid) {
+    if (s.told_full) return;
+    s.told_full = true;
+    static constexpr const char* kNames[] = {"free", "windows", "menus", "cursors and icons"};
+    u32 mine[256] = {}, all[256] = {};
+    for (u32 i = 1; i < s.next_handle; ++i) {
+        const u8 type = *gp<u8>(s.handles + u64(i) * he::Size + he::bType);
+        ++all[type];
+        if (i < s.charged.size() && pid && s.charged[i] == pid) ++mine[type];
+    }
+    std::string text;
+    for (u32 t = 1; t < 256; ++t)
+        if (all[t]) text += ", " + std::to_string(mine[t]) + " of " + std::to_string(all[t]) + " " + (t < 4 ? kNames[t] : "of type " + std::to_string(t));
+    logf("[win32k] no more user handles for this program, which has%s", text.empty() ? " none" : text.c_str() + 1);
+}
+
+// 0 if there is no room: for the process, or for anybody.
 u64 handle_alloc(u8 type, u64 obj, u32 owner_tid) {
     UserGuard g;
     Shared& s = shared();
     u32 i;
+    const u32 pid = owner_tid ? current_pid() : 0;
+    const auto count = pid ? s.counts.find(pid) : s.counts.end();
+    if ((count != s.counts.end() && count->second >= kProcessHandles) || (s.free_handles.empty() && s.next_handle >= kMaxHandles)) {
+        tell_full(s, pid);
+        return 0;
+    }
     if (!s.free_handles.empty()) {
         i = s.free_handles.back();
         s.free_handles.pop_back();
     } else {
-        if (s.next_handle >= kMaxHandles) fatal("win32k: out of user handles");
         i = s.next_handle++;
         *gp<u64>(s.server_info + srv::cHandleEntries) = s.next_handle;
     }
+    if (s.charged.size() <= i) s.charged.resize(i + 1);
+    if ((s.charged[i] = pid)) ++s.counts[pid];
     u64 e = s.handles + u64(i) * he::Size;
     u16 uniq = static_cast<u16>((*gp<u16>(e + he::wUniq) + 1) & 0x7FFF);
     if (!uniq) uniq = 1;
@@ -132,6 +161,10 @@ void handle_free(u64 h) {
     *gp<u8>(e + he::bType) = TYPE_FREE;
     *gp<u64>(e + he::phead) = 0;
     *gp<u64>(e + he::pOwner) = 0;
+    if (const u32 i = h & 0xFFFF; i < s.charged.size() && s.charged[i]) {
+        if (auto it = s.counts.find(s.charged[i]); it != s.counts.end() && !--it->second) s.counts.erase(it);
+        s.charged[i] = 0;
+    }
     s.free_handles.push_back(h & 0xFFFF);
 }
 

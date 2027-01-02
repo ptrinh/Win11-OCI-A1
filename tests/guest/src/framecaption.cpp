@@ -79,6 +79,13 @@ int main() {
     const wchar_t* cmd = GetCommandLineW();
     bool check_hits = false;
     for (; *cmd; ++cmd) if (cmd[0] == L'-' && cmd[1] == L'H') { check_hits = true; break; }
+    if (check_hits) {
+        if (int result = hit_centres(b)) return result;
+    }
+    // Conhost keeps WS_EX_LAYERED even at full opacity. Check the same
+    // targets there and leave the layered frame visible in capture mode.
+    SetWindowLongPtrW(b, GWL_EXSTYLE, GetWindowLongPtrW(b, GWL_EXSTYLE) | WS_EX_LAYERED);
+    if (!SetLayeredWindowAttributes(b, 0, 255, LWA_ALPHA)) return 25;
     if (check_hits) return hit_centres(b);
     pump(1800);
     MoveWindow(b,254,151,500,290,TRUE);

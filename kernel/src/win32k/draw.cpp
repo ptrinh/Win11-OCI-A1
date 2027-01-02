@@ -10,6 +10,7 @@
 #include "../log.hpp"
 #include "../nls.hpp"
 #include "../syscall.hpp"
+#include "dxgk.hpp"
 #include "window.hpp"
 
 namespace pn::win32k {
@@ -86,6 +87,7 @@ void fill(Dc& d, const Rect& r0, u32 pixel, u32 rop) {
         Rect r = intersect(r0, k);
         if (r.empty()) continue;
         done = unite(done, r);
+        if (b.flat) continue;
         // The desktop's window is painted black, and nobody sees that: where nothing was drawn before, it is so already and takes no memory.
         if (!pixel && code == 0xF0 && b.external && r.width() == b.width && shm_untouched(b.row(r.top), u64(r.height()) * b.width * 4)) continue;
         for (i32 y = r.top; y < r.bottom; ++y) {
@@ -197,10 +199,14 @@ std::shared_ptr<FontInstance> dc_font(Dc& d, float scale) {
         if (face == u"System") h = dp(-12);
         face = installed_language().ui_font;
     }
-    auto i = font_instance(face, h, f->weight, f->italic, f->underline, f->strikeout, f->charset);
+    // The widths that a font has for a size are for text that is neither turned nor scaled, and not for CLEARTYPE_NATURAL_QUALITY.
+    float turn[4], kx, ky;
+    world_scale(d, kx, ky);
+    const bool own = f->quality != 6 && kx == 1 && ky == 1 && !text_turn(d, turn);
+    auto i = font_instance(face, h, f->weight, f->italic, f->underline, f->strikeout, f->charset, own);
     if (!i || scale == 1) return i;
     h = static_cast<i32>(std::lround((h ? h : -i->em) * scale));
-    return font_instance(face, h ? h : -1, f->weight, f->italic, f->underline, f->strikeout, f->charset);
+    return font_instance(face, h ? h : -1, f->weight, f->italic, f->underline, f->strikeout, f->charset, own);
 }
 
 i32 text_width(FontInstance& f, const char16_t* s, size_t n, bool glyphs) {
@@ -516,13 +522,13 @@ NTSYS(NtGdiBitBlt) {
     return 1;
 }
 
-void put_frame(Dc& dst, const Rect& to, Bitmap& frame, const Rect& from, bool rgba) {
+void put_frame(Dc& dst, const Rect& to, Bitmap& frame, const Rect& from, bool rgba, bool solid) {
     if (!dst.surface || to.empty() || from.empty()) return;
     if (from.left < 0 || from.top < 0 || from.right > frame.width || from.bottom > frame.height) return;
     Rect at = offset(to, dst.org_x, dst.org_y);
     bool same = to.width() == from.width();
     Window* shown = window(dst.hwnd);
-    u32 opaque = shown && shown->top()->glass ? 0xFF000000 : 0;
+    u32 opaque = shown && (shown->top()->glass || (solid && shown->top()->sheer)) ? 0xFF000000 : 0;
     std::vector<i32> column;  // the source column of each destination column
     if (!same) {
         column.resize(at.width());
@@ -558,9 +564,13 @@ void put_frame(Dc& dst, const Rect& to, Bitmap& frame, const Rect& from, bool rg
 NTSYS(NtGdiStretchBlt) {
     auto d = dc_of(c.arg(0));
     if (!d) return 0;
+    // The screen onto itself: nothing to draw, but DirectDraw says with it that what it shows has changed.
+    if (c.arg(0) == c.arg(5) && !d->memory && c.arg32(1) == c.arg32(6) && c.arg32(2) == c.arg32(7) && c.arg32(3) == c.arg32(8) && c.arg32(4) == c.arg32(9) &&
+        dxgk::show_palette_surface(c))
+        return 1;
     auto s = dc_of(c.arg(5));
     i32 cx = static_cast<i32>(c.arg32(3)), cy = static_cast<i32>(c.arg32(4));
-        blit(*d, static_cast<i32>(c.arg32(1)), static_cast<i32>(c.arg32(2)), cx, cy, s.get(),
+    blit(*d, static_cast<i32>(c.arg32(1)), static_cast<i32>(c.arg32(2)), cx, cy, s.get(),
          static_cast<i32>(c.arg32(6)), static_cast<i32>(c.arg32(7)), static_cast<i32>(c.arg32(8)),
          static_cast<i32>(c.arg32(9)), c.arg32(10));
     return 1;

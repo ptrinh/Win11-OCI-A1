@@ -81,9 +81,10 @@ void resize_screen(i32 w, i32 h, u32 dpi) {
         if (k->server_proc) continue;
         if (scaled && !k->previous_dpi) k->previous_dpi = before;
         // Nobody is to see the taskbar, Start and the like as they were on the old screen, or with a part that is still blank: the next
-        // picture comes when their thread has nothing left to do. One that is stuck does not stop it for long.
+        // picture comes when their thread has nothing left to do. It loads the wallpaper, too, which takes half a second for the largest
+        // photos. One that is stuck does not stop it for long.
         if (k->visible() && k->cls && str(k->cls->name) == u"Shell_TrayWnd")
-            if (Queue* q = find_queue(k->tid); q && !q->arranges) q->arranges = true, d.not_before = now_ms() + 200;
+            if (Queue* q = find_queue(k->tid); q && !q->arranges) q->arranges = true, d.not_before = now_ms() + 1000;
         fit_later(k);
         if (scaled) post_message(k, 0x1A /*WM_SETTINGCHANGE*/, 0, 0);
         post_message(k, 0x7E /*WM_DISPLAYCHANGE*/, d.mode_bits, u64(u32(w & 0xFFFF) | u32(h) << 16));

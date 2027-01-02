@@ -33,6 +33,7 @@ struct Resource {
     UINT opened;      // the kernel's handle, of a texture that another device has made
     u32 colors;       // of a planar texture: the image of its second plane
     u8 planes, plane;  // 2 and which one: for what is done to one after the other (plane_of)
+    struct Watch* watch;  // of a texture that other processes can get
     bool tight;       // its rows are without gaps: a frame that the kernel has
 
     Resource plane_of(u32 n) const {
@@ -84,6 +85,24 @@ struct Resource {
         return all * layers;
     }
 };
+// What is done for a texture that other processes can get (gpu::Exchange): one for each image, whichever devices of this program use it.
+struct Watch {
+    Resource image;
+    u32 users;
+    Slice memory;         // what the kernel gives to the first other process
+    UINT allocation;
+    gpu::Exchange* with;  // null while no other process has it, and while nobody here uses it: the kernel takes it away with the last handle
+    bool crossed;         // another process has had it
+    u32 seen;             // the version that the image has
+    bool dirty;           // drawn to since it was copied out
+};
+std::vector<Watch*> g_watches;  // this and the next under the client's lock
+u32 g_crossed;
+struct Written {  // the watched textures that draws write to
+    Watch* w[8];
+    u32 n;
+    void add(Watch* x) { if (x && n < 8) w[n++] = x; }
+};
 struct ViewObject {
     u32 id;
     ViewKind kind;
@@ -108,6 +127,7 @@ struct Device {
     void** dxgi;             // DXGI_DDI_BASE_CALLBACKS
     HANDLE present;          // the kernel's context
     u32 cs_uav[64];
+    Written drawn, computed;
     bool skip;               // a predicate says not to draw
     Resource* streams[4];
     Resource* vertices;      // in slot 0, for DrawAuto
@@ -215,6 +235,16 @@ struct Use : Locked {
     }
 };
 
+void touch(Use& u, const Written* to);
+void unwatch_gone(Use& u);
+// Before something reads textures or writes to them: what other processes have drawn comes in.
+inline void touch(Use& u) { if (!g_watches.empty()) touch(u, nullptr); }
+inline void mark(Watch* w) {
+    w->dirty = true;
+    if (w->with) w->with->drawing = GetCurrentProcessId();
+}
+inline void mark(Resource& r) { if (r.watch) mark(r.watch); }
+
 // ---- buffers and textures ----
 
 struct MipInfo { UINT w, h, d, pw, ph, pd; };
@@ -287,7 +317,7 @@ HRESULT make_surface(Device& d, Resource& r, HANDLE runtime) {
     {
         Use u(d);
         s->memory = u.c.take(direct_tail(bytes) + sizeof(DirectFrame), Readback);
-        if (runtime && s->memory) g_shares.sweep(u), share = g_shares.add(r.id, r.colors);
+        if (runtime && s->memory) g_shares.sweep(u), unwatch_gone(u), share = g_shares.add(r.id, r.colors);
     }
     HRESULT e = E_OUTOFMEMORY;
     if (s->memory) {
@@ -312,7 +342,118 @@ HRESULT make_surface(Device& d, Resource& r, HANDLE runtime) {
     return S_OK;
 }
 
+// ---- textures that several processes have ----
+
+void plane_bytes(const Resource& r, u32 n, Resource& one, Resource::Part& p) {
+    one = planar(r.format) ? r.plane_of(n) : r;
+    p = one.part(0);
+    p.offset = n ? r.plane_of(0).part(0).slice : 0;
+}
+void find_crossing(Use& u, Watch* w) {
+    w->with = u.c.crossing(w->allocation);
+    if (!w->with || w->crossed) return;
+    w->seen = 2, w->crossed = true;  // the kernel has made it with what is in the image, or will be by the next flush
+}
+void touch(Use& u, const Written* to) {
+    if (const u32 n = u.c.header().crossed; n != g_crossed) {
+        g_crossed = n;
+        for (auto* w : g_watches)
+            if (!w->with && w->allocation && w->users) find_crossing(u, w);
+    }
+    for (auto* w : g_watches) {
+        if (!w->with || w->dirty) continue;
+        const u32 v = __atomic_load_n(&w->with->version, __ATOMIC_ACQUIRE);
+        if (v == w->seen || (v & 1)) continue;
+        const u8* from = reinterpret_cast<const u8*>(w->with) + w->with->pixels;
+        for (u32 n = 0; n < (planar(w->image.format) ? 2 : 1); ++n) {
+            Resource one;
+            Resource::Part p;
+            plane_bytes(w->image, n, one, p);
+            upload(u, one, 0, nullptr, from + p.offset, p.row, p.slice);
+        }
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);
+        if (__atomic_load_n(&w->with->version, __ATOMIC_RELAXED) == v) w->seen = v;
+    }
+    for (u32 i = 0; to && i < to->n; ++i) mark(to->w[i]);
+}
+// The program flushes: others may look now. That waits for the GPU only if another process has what was drawn.
+void flush_out(Use& u) {
+    touch(u);
+    bool wait = false;
+    for (auto* w : g_watches) {
+        if (!w->dirty || (!w->with && w->users > 1)) continue;  // in one program nobody needs the copy
+        if (!w->memory) w->memory = u.c.take(w->with->bytes, Readback);
+        if (!w->memory) continue;
+        for (u32 n = 0; n < (planar(w->image.format) ? 2 : 1); ++n) {
+            Resource one;
+            Resource::Part p;
+            plane_bytes(w->image, n, one, p);
+            transfer(u, Op::ImageReadback, one, 0, 0, 0, 0, p.w, p.h, 1, w->memory.place(p.offset), p.row, p.slice);
+        }
+        if (w->with) wait = true;
+        else w->dirty = false;
+    }
+    const u32 serial = u.c.flush();
+    if (!wait) return;
+    const bool done = u.c.wait(serial);
+    for (auto* w : g_watches) {
+        if (!w->dirty || !w->with) continue;
+        auto& x = *w->with;
+        if (!done || !w->memory) {
+            x.drawing = 0;  // there is nothing to wait for
+            continue;
+        }
+        const u32 v = (x.version + 1) | 1;
+        __atomic_store_n(&x.version, v, __ATOMIC_RELAXED);
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        memcpy(reinterpret_cast<u8*>(&x) + x.pixels, u.c.at(w->memory), x.bytes);
+        __atomic_store_n(&x.version, v + 1, __ATOMIC_RELEASE);
+        __atomic_store_n(&x.drawing, 0, __ATOMIC_RELEASE);
+        w->seen = v + 1, w->dirty = false;
+    }
+}
+Watch* watch(Resource& r, UINT allocation) {
+    auto* w = new Watch{};
+    w->image = r, w->users = 1, w->allocation = allocation;
+    g_watches.push_back(w);
+    return r.watch = w;
+}
+void unwatch(Use& u, Resource& r) {
+    Watch* w = r.watch;
+    r.watch = nullptr;
+    if (!w) return;
+    for (auto* t : {&u.d.drawn, &u.d.computed})
+        for (u32 i = 0; i < t->n;) t->w[i] == w ? void(t->w[i] = t->w[--t->n]) : void(++i);
+    if (w->users == 1 && w->dirty && w->with) flush_out(u);
+    if (!--w->users) w->with = nullptr;
+}
+// Programs make a texture, keep only a handle to it and open that for each picture: what is known of it stays for as long as the image.
+void unwatch_gone(Use& u) {
+    for (size_t i = 0; i < g_watches.size(); ++i) {
+        Watch* w = g_watches[i];
+        if (w->users || g_shares.find(w->image.id)) continue;
+        u.c.give(w->memory);
+        g_watches.erase(g_watches.begin() + long(i--));
+        delete w;
+    }
+}
+
 SIZE_T WINAPI size_resource(Handle, const CreateResourceArgs*) { return sizeof(Resource); }
+void make_images(Use& u, Resource& r, u32 more_bind) {
+    const bool two = planar(r.format);
+    r.id = u.c.new_id(Images);
+    if (two) r.colors = u.c.new_id(Images);
+    for (u32 n = 0; n < (two ? 2 : 1); ++n) {
+        auto& k = u.add<ImageCmd>(Op::CreateImage);
+        k.id = n ? r.colors : r.id, k.format = two ? plane_format(r.format, n) : r.format;
+        k.dimension = r.dimension == kTexture1D ? 1 : r.dimension == kTexture3D ? 3 : 2;
+        k.width = n ? (r.width + 1) / 2 : r.width, k.height = n ? (r.height + 1) / 2 : r.height;
+        k.depth = r.depth, k.mips = r.mips, k.layers = r.layers, k.samples = r.samples;
+        k.bind = r.bind | more_bind;
+        k.misc = r.dimension == kCube ? 4 : 0;
+        u.c.push();
+    }
+}
 void create_resource_in(Use& u, const CreateResourceArgs* a, Handle to) {
     auto& r = *static_cast<Resource*>(to.p);
     memset(&r, 0, sizeof r);
@@ -354,19 +495,7 @@ void create_resource_in(Use& u, const CreateResourceArgs* a, Handle to) {
             }
         return;
     }
-    const bool two = planar(r.format);
-    r.id = u.c.new_id(Images);
-    if (two) r.colors = u.c.new_id(Images);
-    for (u32 n = 0; n < (two ? 2 : 1); ++n) {
-        auto& k = u.add<ImageCmd>(Op::CreateImage);
-        k.id = n ? r.colors : r.id, k.format = two ? plane_format(r.format, n) : r.format;
-        k.dimension = r.dimension == kTexture1D ? 1 : r.dimension == kTexture3D ? 3 : 2;
-        k.width = n ? (r.width + 1) / 2 : r.width, k.height = n ? (r.height + 1) / 2 : r.height;
-        k.depth = r.depth, k.mips = r.mips, k.layers = r.layers, k.samples = r.samples;
-        k.bind = r.bind | (a->misc & 1 ? 0x28 : 0);
-        k.misc = r.dimension == kCube ? 4 : 0;
-        u.c.push();
-    }
+    make_images(u, r, a->misc & 1 ? 0x28 : 0);
     if (a->data && r.samples == 1)
         for (u32 s = 0; s < r.mips * r.layers; ++s) upload(u, r, s, nullptr, a->data[s].memory, a->data[s].row, a->data[s].slice);
 }
@@ -377,7 +506,12 @@ void WINAPI create_resource(Handle h, const CreateResourceArgs* a, Handle to, Ha
     }
     auto& r = *static_cast<Resource*>(to.p);
     // What is shared (2, or one of the later kinds) or shown has to be known to the kernel.
-    if ((a->misc & 2) && !r.buffer && r.id) make_surface(dev(h), r, runtime.p);
+    if ((a->misc & 2) && !r.buffer && r.id && make_surface(dev(h), r, runtime.p) >= 0 && r.mips * r.layers * r.samples * r.depth == 1) {
+        Use u(h);
+        auto* w = watch(r, r.surface->allocation);
+        w->memory = r.surface->memory;
+        w->dirty = a->data;
+    }
 }
 
 struct OpenResourceArgs {  // D3D10DDIARG_OPENRESOURCE
@@ -393,16 +527,29 @@ void WINAPI open_resource(Handle h, const OpenResourceArgs* a, Handle to, Handle
     auto& r = *static_cast<Resource*>(to.p);
     memset(&r, 0, sizeof r);
     auto* t = a->count == 1 && a->infos[0].size >= sizeof(SharedTexture) ? a->infos[0].data : nullptr;
-    if (!t || t->process != GetCurrentProcessId() || !g_shares.open(t->image, t->serial)) {
+    const bool ours = t && t->process == GetCurrentProcessId();
+    auto* with = t && !ours ? u.c.crossing(a->infos[0].handle) : nullptr;
+    if (with && t->mips * t->layers * t->samples * t->depth != 1) with = nullptr;  // only whole pictures go between processes
+    if (!with && (!ours || !g_shares.open(t->image, t->serial))) {
         say("[pntd3d] a shared texture cannot be opened");
         return u.d.error(E_INVALIDARG);
     }
-    r.id = t->image;
-    r.colors = t->colors;
+    if (ours) r.id = t->image, r.colors = t->colors;
     r.width = t->what[1], r.height = t->what[2], r.format = t->what[4];
     r.dimension = t->dimension, r.depth = t->depth, r.mips = t->mips, r.layers = t->layers, r.samples = t->samples, r.bind = t->bind;
     r.gpu_writes = true;
     r.opened = a->infos[0].handle;
+    if (with) {
+        make_images(u, r, 0);
+        auto* w = watch(r, r.opened);
+        w->with = with, w->crossed = true;  // the picture comes with its first use
+        return;
+    }
+    for (auto* w : g_watches)
+        if (w->image.id == r.id) {
+            r.watch = w;
+            if (!w->users++ && w->allocation) find_crossing(u, w);
+        }
 }
 void WINAPI destroy_resource(Handle h, Handle o) {
     auto& r = *static_cast<Resource*>(o.p);
@@ -414,6 +561,8 @@ void WINAPI destroy_resource(Handle h, Handle o) {
             if (s == &r) s = nullptr;
         if (u.d.vertices == &r) u.d.vertices = nullptr;
         u.c.give(r.written);
+        const bool watched = r.watch;
+        unwatch(u, r);
         if (auto* o = r.id && !r.buffer ? g_shares.find(r.id) : nullptr) {
             shared = true;
             --o->users;
@@ -426,12 +575,13 @@ void WINAPI destroy_resource(Handle h, Handle o) {
         u.c.give(r.memory);
         if (r.surface) {
             u.c.shown(2000000);  // the kernel may still read its last frame; no longer, should the GPU's process hang
-            u.c.give(r.surface->memory);
+            if (!watched) u.c.give(r.surface->memory);
             allocation = r.surface->allocation;
             delete r.surface;
         }
         if (r.opened) allocation = r.opened;
         r.id = 0;
+        if (watched && !shared) unwatch_gone(u);
     }
     if (allocation) {
         struct { HANDLE resource; UINT count; const UINT* list; } a{nullptr, 1u, &allocation};
@@ -440,6 +590,7 @@ void WINAPI destroy_resource(Handle h, Handle o) {
     if (shared) {
         Use u(h);
         g_shares.sweep(u);
+        unwatch_gone(u);
     }
 }
 
@@ -507,7 +658,7 @@ void copy_buffer(Use& u, Resource& to, u32 at, const Resource* from, u32 from_at
 void WINAPI update(Handle h, Handle o, UINT sub, const Box* box, const void* data, UINT row, UINT slice) {
     Use u(h);
     auto& r = *static_cast<Resource*>(o.p);
-    if (!r.buffer) return upload(u, r, sub, box, data, row, slice);
+    if (!r.buffer) return touch(u), mark(r), upload(u, r, sub, box, data, row, slice);
     u32 at = box ? u32(box->left) : 0, end = box ? min_u(u32(box->right), r.bytes) : r.bytes;
     if (end <= at) return;
     bool all = at == 0 && end == r.bytes, shared = r.bind & 0x90;  // the GPU writes there: views may have its address
@@ -587,6 +738,7 @@ void copy_part(Use& u, Resource& to, u32 to_sub, u32 x, u32 y, u32 z, Resource& 
 }
 void WINAPI copy_region(Handle h, Handle to, UINT to_sub, UINT x, UINT y, UINT z, Handle from, UINT from_sub, const Box* box) {
     Use u(h);
+    touch(u), mark(*static_cast<Resource*>(to.p));
     copy_part(u, *static_cast<Resource*>(to.p), to_sub, x, y, z, *static_cast<Resource*>(from.p), from_sub, box);
 }
 // Direct3D 11.1 has flags after the parameters of some functions.
@@ -597,11 +749,13 @@ void WINAPI copy_region1(Handle h, Handle to, UINT to_sub, UINT x, UINT y, UINT 
 void WINAPI copy(Handle h, Handle to, Handle from) {
     Use u(h);
     auto &t = *static_cast<Resource*>(to.p), &f = *static_cast<Resource*>(from.p);
+    touch(u), mark(t);
     for (u32 s = 0, n = t.buffer ? 1 : t.mips * t.layers; s < n; ++s) copy_part(u, t, s, 0, 0, 0, f, s, nullptr);
 }
 void WINAPI resolve(Handle h, Handle to, UINT to_sub, Handle from, UINT from_sub, UINT format) {
     Use u(h);
     auto &t = *static_cast<Resource*>(to.p), &f = *static_cast<Resource*>(from.p);
+    touch(u), mark(t);
     auto& k = u.add<CopyImageCmd>(Op::Resolve);
     memset(static_cast<void*>(&k.to), 0, sizeof k - sizeof(Command));
     k.to = t.id, k.to_mip = to_sub % t.mips, k.to_layer = to_sub / t.mips;
@@ -972,6 +1126,11 @@ void WINAPI set_targets(Handle h, const Handle* t, UINT n, UINT, Handle depth, c
     u32 target[8] = {};
     for (UINT i = 0; i < n && i < 8; ++i) target[i] = id_of(t[i]);
     const u32 dsv = id_of(depth), uc = min_u(uav_count, 64);
+    u.d.drawn.n = 0;
+    if (!g_watches.empty()) {
+        for (UINT i = 0; i < n && i < 8; ++i) if (t[i].p) u.d.drawn.add(static_cast<ViewObject*>(t[i].p)->of->watch);
+        for (UINT i = 0; i < uc; ++i) if (uav[i].p) u.d.drawn.add(static_cast<ViewObject*>(uav[i].p)->of->watch);
+    }
     if (!uc && !u.d.cur_targets_uav && u.d.cur_targets_valid && u.d.cur_dsv == dsv && !memcmp(u.d.cur_rtv, target, sizeof target)) return;
     memcpy(u.d.cur_rtv, target, sizeof target);
     u.d.cur_dsv = dsv;
@@ -991,6 +1150,8 @@ void WINAPI set_targets(Handle h, const Handle* t, UINT n, UINT, Handle depth, c
 }
 void WINAPI set_uavs(Handle h, UINT start, UINT n, const Handle* uav, const UINT* counts) {
     Use u(h);
+    u.d.computed.n = 0;
+    for (UINT i = 0; i < n && !g_watches.empty(); ++i) if (uav[i].p) u.d.computed.add(static_cast<ViewObject*>(uav[i].p)->of->watch);
     auto& k = u.add<UavsCmd>(Op::ComputeUavs);
     for (UINT i = 0; i < 64; ++i) k.counts[i] = ~0u;
     for (UINT i = 0; i < n && start + i < 64; ++i) {
@@ -1027,6 +1188,7 @@ void WINAPI set_streams(Handle h, UINT n, UINT, const Handle* o, const UINT* off
 void draw_command(Handle h, Op op, u32 count, u32 instances, u32 start, int base, u32 first) {
     Use u(h);
     if (u.d.skip) return;
+    if (!g_watches.empty()) touch(u, &u.d.drawn);
     auto& k = u.add<DrawCmd>(op);
     k.count = count, k.instances = instances, k.start = start, k.base = base, k.first_instance = first;
     u.c.push();
@@ -1038,6 +1200,7 @@ void WINAPI draw_indexed_instanced(Handle h, UINT n, UINT instances, UINT start,
 void indirect(Handle h, Op op, Handle b, UINT offset, bool indexed) {
     Use u(h);
     if (u.d.skip) return;
+    if (!g_watches.empty()) touch(u, op == Op::DispatchIndirect ? &u.d.computed : &u.d.drawn);
     auto& k = u.add<IndirectCmd>(op);
     k.buffer = id_of(b), k.offset = offset, k.indexed = indexed;
     u.c.push();
@@ -1047,6 +1210,7 @@ void WINAPI draw_indirect(Handle h, Handle b, UINT offset) { indirect(h, Op::Dra
 void WINAPI dispatch(Handle h, UINT x, UINT y, UINT z) {
     Use u(h);
     if (u.d.skip) return;
+    if (!g_watches.empty()) touch(u, &u.d.computed);
     auto& k = u.add<DispatchCmd>(Op::Dispatch);
     k.x = x, k.y = y, k.z = z;
     u.c.push();
@@ -1055,13 +1219,20 @@ void WINAPI dispatch_indirect(Handle h, Handle b, UINT offset) { indirect(h, Op:
 void WINAPI draw_auto(Handle h) {  // as many vertices as stream output has written
     Use u(h);
     if (u.d.skip || !u.d.vertices || !u.d.vertices->written) return;
+    if (!g_watches.empty()) touch(u, &u.d.drawn);
     auto& k = u.add<CopyCountCmd>(Op::DrawAuto);
     k.counter = u.d.vertices->written.place(), k.offset = u.d.vertex_stride, k.to = u.d.vertex_offset;
     u.c.push();
 }
 
+void wrote(Use& u, Handle view) {
+    if (g_watches.empty()) return;
+    touch(u);
+    if (view.p) mark(*static_cast<ViewObject*>(view.p)->of);
+}
 void WINAPI clear_target(Handle h, Handle v, const float* f) {
     Use u(h);
+    wrote(u, v);
     auto& k = u.add<ClearCmd>(Op::ClearTarget);
     k.view = id_of(v), k.flags = 0;
     memcpy(k.f, f, 16);
@@ -1078,6 +1249,7 @@ void WINAPI clear_depth(Handle h, Handle v, UINT flags, float depth, u8 stencil)
 template <int Numbers>
 void WINAPI clear_uav(Handle h, Handle v, const UINT* x) {
     Use u(h);
+    wrote(u, v);
     auto& k = u.add<ClearCmd>(Op::ClearUav);
     k.view = id_of(v), k.flags = Numbers;
     memcpy(k.u, x, 16);
@@ -1091,6 +1263,7 @@ void WINAPI clear_view(Handle h, UINT type, Handle v, const float* f, const RECT
     if (type == HtUav && !r) return clear_uav<0>(h, v, reinterpret_cast<const UINT*>(f));
     if (type != HtTarget) return say("[pntd3d] rectangles of a view of kind %u are not cleared", type);
     Use u(h);
+    wrote(u, v);
     auto& k = u.add<ClearRectsCmd>(Op::ClearRects, n * sizeof *r);
     k.all.view = id_of(v), k.all.flags = 0, k.count = n;
     memcpy(k.all.f, f, 16);
@@ -1109,7 +1282,11 @@ void WINAPI copy_count(Handle h, Handle to, UINT offset, Handle view) {
     r.gpu_writes = true;
     r.busy = u.c.serial();
 }
-void WINAPI flush(Handle h) { Use(h).c.flush(); }
+void WINAPI flush(Handle h) {
+    Use u(h);
+    if (g_watches.empty()) u.c.flush();
+    else flush_out(u);
+}
 BOOL WINAPI flush1(Handle h, UINT) {
     flush(h);
     return TRUE;
@@ -1336,9 +1513,11 @@ HRESULT WINAPI present(PresentArgs* a) {
             if (u.c.lost()) return HRESULT(0x887A0005);
         }
         *r.surface->direct = {r.surface->serial, active_swap, slot, r.surface->memory.place(), r.surface->pitch, r.width, r.height};
+        r.surface->is_direct = true;
     } else {
         if (HRESULT e = copy_out(d, r, a->from_sub); e < 0) return e;
         r.surface->direct->serial = 0;
+        r.surface->is_direct = false;
         if (Use u(d); r.surface->serial = u.c.flush(), u.c.lost()) return HRESULT(0x887A0005);
     }
     const LONGLONG sent = ticks();
@@ -1378,7 +1557,15 @@ HRESULT WINAPI rotate(RotateArgs* a) {
     // A present copies, so the first buffer stays what is drawn to. The last one is now the frame that was shown: if the next one is
     // new in parts only, Direct3D takes from there what else has changed since the buffer was drawn to.
     auto &first = *static_cast<Resource*>(a->resources[0].p), &last = *static_cast<Resource*>(a->resources[a->count - 1].p);
-    if (&first != &last && first.surface) last.shown = first.surface->memory, last.shown_busy = first.surface->serial;
+    if (&first == &last || !first.surface) return S_OK;
+    if (first.surface->is_direct) {
+        // The memory has an older frame, or none. The last buffer gets this one itself, before the program draws the next.
+        Use u(a->device);
+        last.shown = {};
+        copy_part(u, last, 0, 0, 0, 0, first, 0, nullptr);
+    } else {
+        last.shown = first.surface->memory, last.shown_busy = first.surface->serial;
+    }
     return S_OK;
 }
 struct GammaCaps { BOOL scale; float max, min; UINT points; float at[1025]; };
@@ -1398,6 +1585,7 @@ struct BltArgs { Handle device, to; UINT to_sub, left, top, right, bottom; Handl
 HRESULT WINAPI blt(BltArgs* a) {
     Use u(a->device);
     auto &t = *static_cast<Resource*>(a->to.p), &f = *static_cast<Resource*>(a->from.p);
+    touch(u), mark(t);
     if (f.samples > 1 && t.samples == 1) {
         auto& k = u.add<CopyImageCmd>(Op::Resolve);
         memset(static_cast<void*>(&k.to), 0, sizeof k - sizeof(Command));
@@ -1412,6 +1600,7 @@ HRESULT WINAPI blt(BltArgs* a) {
 struct Blt1Args { Handle device, to; UINT to_sub, left, top, right, bottom; Handle from; UINT from_sub, from_left, from_top, from_right, from_bottom, flags, rotate; };
 HRESULT WINAPI blt1(Blt1Args* a) {
     Use u(a->device);
+    touch(u), mark(*static_cast<Resource*>(a->to.p));
     Box b{INT(a->from_left), INT(a->from_top), 0, INT(a->from_right), INT(a->from_bottom), 1};
     copy_part(u, *static_cast<Resource*>(a->to.p), a->to_sub, a->left, a->top, 0, *static_cast<Resource*>(a->from.p), a->from_sub, &b);
     return S_OK;

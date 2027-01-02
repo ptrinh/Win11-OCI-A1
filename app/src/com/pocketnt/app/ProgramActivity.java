@@ -154,8 +154,8 @@ public final class ProgramActivity extends PanelActivity {
         // The window has buttons in its corners. Beside it the screen stays black.
         int[] size = desktopSize();
         int side = size[0] > 0 ? edge() * panel.getWidth() / size[0] : 0;
-        if (placePanel(side)) return;
         if (size[0] > 0) view.size(size[0], size[1]);
+        placePanel(side);  // if the margins change, this is called once more
     }
 
     private void toDesktop() {

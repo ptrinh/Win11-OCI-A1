@@ -2,6 +2,8 @@
 // those of the command, which is inside the app as well (Contents/Resources/pocketnt).
 #import <Cocoa/Cocoa.h>
 #include <signal.h>
+#include <sys/attr.h>
+#include <unistd.h>
 
 #include "../host/client.h"
 #import "desk.h"
@@ -116,9 +118,12 @@ static void failed(const char* text) {
     else [_later addObject:program];
 }
 
+// What Windows calls a file of the Mac
+static NSString* on_z(NSString* path) { return [@"Z:" stringByAppendingString:[path stringByReplacingOccurrencesOfString:@"/" withString:@"\\"]]; }
+
 - (void)application:(NSApplication*)a openURLs:(NSArray<NSURL*>*)urls {
     for (NSURL* u in urls)
-        if (u.fileURL) [self run:@[@"pntshell.exe", @"open", [@"Z:" stringByAppendingString:[u.path stringByReplacingOccurrencesOfString:@"/" withString:@"\\"]]]];
+        if (u.fileURL) [self run:@[@"pntshell.exe", @"open", on_z(u.path)]];
 }
 
 // ---- what the session says ----
@@ -242,6 +247,7 @@ static NSString* const kLatest = @"https://github.com/everettjf/PocketNT/release
     NSPasteboard* b = clipboard();
     if (!_there || b.changeCount == _copied) return;
     _copied = b.changeCount;
+    if ([self giveFiles:b]) return;
     NSString* s = [b stringForType:NSPasteboardTypeString];
     if (!s) return [self givePicture:b];
     if (s.length > 1 << 20) return;
@@ -249,11 +255,33 @@ static NSString* const kLatest = @"https://github.com/everettjf/PocketNT/release
     s = [[s stringByReplacingOccurrencesOfString:@"\r" withString:@"\n"] stringByReplacingOccurrencesOfString:@"\n" withString:@"\\n"];
     [_session send:[@"p " stringByAppendingString:s]];
 }
+// The path with the names as the disk has them: a URL takes ü and the letters of Korean apart. Does not open the file.
+static NSString* on_disk(NSString* path) {
+    struct attrlist ask = {.bitmapcount = ATTR_BIT_MAP_COUNT, .commonattr = ATTR_CMN_FULLPATH};
+    struct __attribute__((packed, aligned(4))) { uint32_t size; attrreference_t at; char text[4096]; } is;
+    if (getattrlist(path.fileSystemRepresentation, &ask, &is, sizeof is, FSOPT_NOFOLLOW) || is.size > sizeof is) return path;
+    return @((const char*)&is.at + is.at.attr_dataoffset) ?: path;
+}
+// Files that were copied in the Finder, which has their names there as text, too. Windows sees those on drive Z: (folders in macos/host/machine.c).
+- (bool)giveFiles:(NSPasteboard*)b {
+    NSMutableArray<NSString*>* paths = [NSMutableArray array];
+    for (NSURL* u in [b readObjectsForClasses:@[NSURL.class] options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}]) {
+        NSString* p = u.filePathURL.path;
+        if (p) p = on_disk(p);
+        if ([p hasPrefix:@"/Users/"] || [p hasPrefix:@"/Volumes/"] || [p hasPrefix:@"/private/"])
+            [paths addObject:[on_z(p) stringByReplacingOccurrencesOfString:@"\\" withString:@"\\\\"]];
+    }
+    if (paths.count) [_session send:[@"P " stringByAppendingString:[paths componentsJoinedByString:@"\\n"]]];
+    return paths.count;
+}
 - (void)givePicture:(NSPasteboard*)b {
     NSData* d = [b dataForType:NSPasteboardTypePNG] ?: [b dataForType:NSPasteboardTypeTIFF];
     NSBitmapImageRep* from = d ? [NSBitmapImageRep imageRepWithData:d] : nil;
-    const NSInteger w = from.pixelsWide, h = from.pixelsHigh;
-    if (w <= 0 || h <= 0 || w * h > 4 << 20) return;
+    if (from.pixelsWide <= 0 || from.pixelsHigh <= 0) return;
+    // The kernel takes 12 MB, and 4096 pixels each way (valid_dib in kernel/src/win32k/clipboard.cpp). What has more, as the screenshot
+    // of a whole screen, is made smaller, as pictures are on the other way.
+    const double most = 3 << 20, W = (double)from.pixelsWide, H = (double)from.pixelsHigh, by = MAX(MAX(1, sqrt(W * H / most)), MAX(W, H) / 4096);
+    const NSInteger w = MAX(1, (NSInteger)(W / by)), h = MAX(1, (NSInteger)(H / by));
     NSBitmapImageRep* to = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES
         isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:w * 4 bitsPerPixel:32];
     [NSGraphicsContext saveGraphicsState];
@@ -378,12 +406,24 @@ static NSString* const kLatest = @"https://github.com/everettjf/PocketNT/release
     if ([verb isEqual:@"send"]) [_session send:rest];
     else if ([verb isEqual:@"run"]) [self run:[rest componentsSeparatedByString:@"|"]];
     else if ([verb isEqual:@"save"]) printf("save %s\n", [_desk save:rest] ? "ok" : "failed");
-    else if ([verb isEqual:@"size"]) [_window setContentSize:NSMakeSize(f[0].doubleValue, f[1].doubleValue)];
+    else if ([verb isEqual:@"pointer"]) {
+        NSCursor* c = _desk.pointer;
+        printf("pointer %g x %g at %g %g\n", c.image.size.width, c.image.size.height, c.hotSpot.x, c.hotSpot.y);
+        if (rest.length) [[[NSBitmapImageRep imageRepWithData:c.image.TIFFRepresentation] representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:rest atomically:YES];
+    } else if ([verb isEqual:@"size"]) [_window setContentSize:NSMakeSize(f[0].doubleValue, f[1].doubleValue)];
     else if ([verb isEqual:@"seen"]) _desk.seen = f[0].boolValue;
     else if ([verb isEqual:@"full"]) [_window toggleFullScreen:nil];
     else if ([verb isEqual:@"front"]) [self toFront];
     else if ([verb isEqual:@"copy"]) [clipboard() clearContents], [clipboard() setString:[rest stringByReplacingOccurrencesOfString:@"|" withString:@"\n"] forType:NSPasteboardTypeString];
-    else if ([verb isEqual:@"paste"]) printf("clipboard %s\n", [[clipboard() stringForType:NSPasteboardTypeString] stringByReplacingOccurrencesOfString:@"\n" withString:@"|"].UTF8String);
+    else if ([verb isEqual:@"files"]) {  // as the Finder copies them
+        NSMutableArray<NSPasteboardItem*>* items = [NSMutableArray array];
+        for (NSString* p in [rest componentsSeparatedByString:@"|"]) {
+            NSPasteboardItem* i = [NSPasteboardItem new];
+            [i setString:[NSURL fileURLWithPath:p].absoluteString forType:NSPasteboardTypeFileURL], [i setString:p.lastPathComponent forType:NSPasteboardTypeString];
+            [items addObject:i];
+        }
+        [clipboard() clearContents], [clipboard() writeObjects:items];
+    } else if ([verb isEqual:@"paste"]) printf("clipboard %s\n", [[clipboard() stringForType:NSPasteboardTypeString] stringByReplacingOccurrencesOfString:@"\n" withString:@"|"].UTF8String);
     else if ([verb isEqual:@"setup"]) test_setup(f);
     else if ([verb isEqual:@"quit"]) [NSApp terminate:nil];
     else if ([verb isEqual:@"woken"]) [self woken:nil];

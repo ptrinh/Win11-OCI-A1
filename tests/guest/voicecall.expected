@@ -1,0 +1,67 @@
+devices: 00000000
+the speakers
+  for calls: 00000000
+  its name is of a device, the same for all: 1
+  friendly name: 00000000 type 31
+  description: 00000000 type 31
+  adapter: 00000000 type 31
+  enumerator: 00000000 type 31
+  instance: 00000000 type 31
+  form factor: 00000000 type 19
+  format: 00000000 type 65
+  jack: 00000000 type 31
+  written to: 80070005
+  a client: 00000000
+  properties of no size: 80070057
+  for communications: 00000000
+  for nothing known: 80070057
+  its format: 00000000, 32 bits, tag fffe
+  16000 Hz, 16 bits: 00000001, another: 1
+  before it is ready: 88890001 88890001 88890001 88890001
+  periods: 00000000, a hundredth of a second: 1, in order: 1
+  of another format: 88890008
+the microphone
+  for calls: 00000000
+  its name is of a device, the same for all: 1
+  friendly name: 00000000 type 31
+  description: 00000000 type 31
+  adapter: 00000000 type 31
+  enumerator: 00000000 type 31
+  instance: 00000000 type 31
+  form factor: 00000000 type 19
+  format: 00000000 type 65
+  jack: 00000000 type 31
+  written to: 80070005
+  a client: 00000000
+  properties of no size: 80070057
+  for communications: 00000000
+  for nothing known: 80070057
+  its format: 00000000, 32 bits, tag fffe
+  16000 Hz, 16 bits: 00000001, another: 1
+  before it is ready: 88890001 88890001 88890001 88890001
+  periods: 00000000, a hundredth of a second: 1, in order: 1
+  of another format: 88890008
+the voice of the other side
+  ready: 00000000, again: 88890002
+  properties when it is ready: 88890002
+  without its event: 88890014
+  to record from it: 88890003
+  session: 00000000 00000000
+  of this process: 00000000 1, of the system: 00000001
+  not to be made quieter: 00000000
+  names: of the program 1, the one is longer: 1, and begins alike: 1
+  who hears of it: 00000000
+  a volume of half: told 1, 0.50 0
+  started: 00000000, told 1, state 1
+  its event comes: 1
+  stopped: told 1, state 0
+  nobody hears of it: 00000000, told 0
+the microphone's session is another: 1
+a packet that waited: 00000000, of a hundredth of a second: 1, recorded long ago: 1
+the canceller of echoes
+  there: 00000000
+  its settings: 00000000
+  mode: 00000000, devices: 00000000, it records by itself: 00000000
+  streams: 0 in, 1 out
+  16000 Hz: 00000000
+[exit 0]

@@ -60,18 +60,38 @@ struct Header {
     volatile u32 direct_want, direct_have;  // the kernel asks for a copy after all: of direct_read
     DirectFrame direct_read;
     u32 older;  // the kernel, before it starts this: the driver draws right only without the newer ways (DeviceInfo)
+    volatile u32 crossed;  // how many textures of this program other processes have been given (Exchange)
+};
+// A texture that more than one process has: each has an image of its own, and what one draws goes to the others through this memory.
+// It begins with what somebody needs who opens the texture, and has the keyed mutex. Only processors use it: few drivers for phones
+// take memory that is not theirs.
+struct Exchange {
+    static constexpr u32 kMagic = 0x58544E50;  // "PNTX"
+    u32 magic, size;             // of all of this
+    volatile u32 version;        // of the pixels; odd while they are written
+    volatile u32 drawing;        // the process whose drawing is not in the pixels yet
+    u32 pixels, bytes;           // where they are, and how many: the rows of the first plane without gaps, then those of the second
+    u32 parts[6];                // where the data of Direct3D, of the driver for the resource and for the allocation is, and its size
+    u32 what[8];                 // as the kernel has an allocation
+    u32 has_mutex;
+    // The keyed mutex. `guard` is for its state, and has the process that changes it; `held` the one that has the mutex.
+    volatile u32 guard, held, turns;
+    u32 data_size;
+    u64 key, fence;
+    u8 data[512];                // of Direct3D for the mutex
 };
 enum Features : u8 { Sampled = 1, Target = 2, Blendable = 4, Depth = 8, Vertex = 16, Storage = 32, NoBuffers = 64, Filtered = 128 };
 
 // D3DKMTEscape on the GPU adapter: driver-private data for the kernel.
 struct Escape {
     static constexpr u32 kMagic = 0x47544E50;  // "PNTG"
-    enum : u32 { Connect = 1, AddArena, Wake, Wait, Known, Shown };
+    enum : u32 { Connect = 1, AddArena, Wake, Wait, Known, Shown, Crossing };
     u32 magic, op;
     u32 a, b;   // AddArena: kind, and out its number. Wait: the submission, milliseconds. Known: a shared allocation, and out
                 // whether a device or a handle still holds it. Shown: waits up to a microseconds (~0: as long as it takes) until the
                 // kernel has read every frame presented, and out for how many microseconds the last one has been in its window
-    u64 p;      // Connect: out the ring's address. AddArena: size, and out its address
+                // Crossing: the kernel's handle of an allocation
+    u64 p;      // Connect: out the ring's address. AddArena: size, and out its address. Crossing: out the Exchange's, or 0
 };
 
 // The kernel to the Vulkan process, on their socket; the answer comes with the arena's descriptor.

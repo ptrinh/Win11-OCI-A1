@@ -17,10 +17,11 @@ enum class ObjType : u8 {
     File, Directory, SymbolicLink, Event, Mutant, Semaphore, Timer, Section, Key, Process, Thread,
     Token, IoCompletion, KeyedEvent, WorkerFactory, Job, Port, WaitCompletionPacket, Graphics, Driver, DebugObject, Other
 };
+constexpr size_t kObjTypes = static_cast<size_t>(ObjType::Other) + 1;
 const char* type_name(ObjType t);
 
 struct Thread;
-namespace ke { struct Cell; }
+namespace ke { struct Cell; struct Wait; }
 
 // The mandatory label that somebody gave an object: which level, and what those below may not do.
 struct Label {
@@ -65,6 +66,16 @@ struct Waiter {
     Thread* thread = nullptr;
     bool taken = false;
     NTSTATUS result = 0;
+    ke::Wait* shared = nullptr;  // the same wait, where other processes can end it
+    // Not a thread that waits but a wait packet: the thread that watches those looks after it when it has ended (nt/iocp.cpp).
+    bool packet = false;
+    std::weak_ptr<Object> packet_of;  // it gets nothing any longer when that is gone
+    std::atomic<u32>* seq = nullptr;  // where the thread waits if it is for messages, too: counted up instead of `cv`
+    void join();  // takes its place among those who wait, or ends at once. wait_mutex() held.
+    // Whether the wait can end now. If so, it has what it waited for.
+    bool take();
+    // It ends for another reason, unless it has got something in the meantime: that is not to be lost.
+    bool give_up();
 
     std::condition_variable cv;
     Waiter *next = nullptr, *prev = nullptr;
@@ -74,10 +85,12 @@ struct Waiter {
 bool take_signaled(const std::vector<std::shared_ptr<Object>>& objects, bool all, Thread* thread, NTSTATUS& result);
 // All of these with wait_mutex() held, after the change.
 void wake_waiters();          // everyone: when it is not known whom a change is for
+void enlist_waiters(Object& o);  // it has become a cell while threads wait for it. ke::Guard held, too.
 void wake_shared();           // who waits for something that other processes change too
 void wake_object(Object& o);  // who waits for this object, the longest first
 void wake_port(Object& port); // one thread that takes packets there, and who waits for the port itself
 void wake_alerted(Thread& t);
+void wake_thread(Thread& t);  // an APC or an alert came for it: whatever it waits for
 // Waits that have no Waiter: only wake_waiters() ends them.
 std::condition_variable& wait_cv();
 // The thread that watches timers, wait packets and worker factories.
@@ -153,11 +166,16 @@ public:
     bool entry(u64 handle, HandleEntry& out);
     NTSTATUS close(u64 handle);
     bool holds(const Object* obj);
+    // How many handles there are to objects of a type, and how many objects these are.
+    std::pair<u32, u32> count_of(ObjType type);
+    // Keeps the number of handles of each type here, too, from now on.
+    void count_in(std::atomic<u32>* counts);
 
 private:
     std::mutex mu_;
     std::vector<HandleEntry> entries_;  // index = handle / 4 - 1
     std::vector<u32> free_;
+    std::atomic<u32>* counts_ = nullptr;
 };
 
 HandleTable& handles();

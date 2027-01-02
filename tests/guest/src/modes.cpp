@@ -136,10 +136,10 @@ static void direct3d_11(int own) {
     if (!chain) return check("Direct3D 11", false);
     IDXGIOutput* o = nullptr;
     chain->GetContainingOutput(&o);
-    for (DXGI_FORMAT f : {DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_B8G8R8A8_UNORM}) {
+    for (DXGI_FORMAT f : {DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R10G10B10A2_UNORM}) {
         UINT n = 0;
         if (o) o->GetDisplayModeList(f, 0, &n, nullptr);
-        check(f == DXGI_FORMAT_R8G8B8A8_UNORM ? "DXGI lists modes, RGBA" : "DXGI lists modes, BGRA", n >= 3);
+        check(f == DXGI_FORMAT_R8G8B8A8_UNORM ? "DXGI lists modes, RGBA" : f == DXGI_FORMAT_B8G8R8A8_UNORM ? "DXGI lists modes, BGRA" : "DXGI lists modes, 10 bits", n >= 3);
     }
     if (o) o->Release();
     const HRESULT h = chain->SetFullscreenState(TRUE, nullptr);

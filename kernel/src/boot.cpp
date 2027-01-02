@@ -24,6 +24,7 @@
 #include <chrono>
 #include <thread>
 
+#include "appx.hpp"
 #include "file.hpp"
 #include "fs.hpp"
 #include "image.hpp"
@@ -767,7 +768,16 @@ static std::u16string fewer_processes(const std::u16string& image, const std::u1
         proc.image_ino = static_cast<u64>(sb.st_ino);
     }
     prepare_accounts(proc.image_path);
-    set_token_package(*process_token(), proc.image_path);
+    AppxPackage pkg;
+    if (appx_resolve_package(proc.image_path, pkg, true)) {
+        auto tok = process_token();
+        tok->package = pkg.full;
+        tok->package_app_id = pkg.app_id;
+        tok->package_family = pkg.family;
+        size_t pkg_count = 0;
+        if (const size_t cls_count = appx_register_activatable_classes(pkg, &pkg_count))
+            PN_INFO("[appx] registered %zu activatable classes from %zu packages", cls_count, pkg_count);
+    }
 
     // PEB.
     u64 p = proc.peb ? proc.peb : alloc_guest(g_wow ? 0x2000 : 0x1000);
