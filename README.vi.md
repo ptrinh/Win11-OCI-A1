@@ -124,9 +124,9 @@ Các số liệu đằng sau từng lựa chọn nằm trong [docs/oci-a1.md](do
 
 | Biến | `a1` | `upstream` | Tác dụng |
 | --- | --- | --- | --- |
-| `A1_VIEWER` | `direct` | `x11` | `direct`: `vnc_host.py` là màn hình và là VNC server. `x11`: `pocketnt-desktop` của upstream trong Xvnc với openbox. Kéo một cửa sổ: 60 % một nhân so với 155 %. |
+| `A1_VIEWER` | `direct` | `x11` | `direct`: `vnc_host.py` là màn hình và là VNC server. `x11`: `pocketnt-desktop` của upstream trong Xvnc với openbox. Kéo một cửa sổ: 60 % một nhân so với 155 %. `x11` cần image [`-full`](#hai-image). |
 | `A1_FPS` | `30` | `60` | Số khung hình mỗi giây mà Windows dựng và trình xem nhận được (`POCKETNT_HZ`). 60 tốn thêm một nửa thời gian xử lý để được 35 khung hình mỗi giây. |
-| `A1_RENDERER` | `warp` | `lavapipe` | Direct3D không có GPU: WARP của Microsoft, hoặc lavapipe của Mesa qua đường Vulkan của upstream. |
+| `A1_RENDERER` | `warp` | `lavapipe` | Direct3D không có GPU: WARP của Microsoft, hoặc lavapipe của Mesa qua đường Vulkan của upstream. `lavapipe` cần image [`-full`](#hai-image). |
 | `A1_RENDER_THREADS` | `2` | `0` | Số luồng của lavapipe (`0`: mỗi bộ xử lý một luồng). |
 | `A1_WALLPAPER` | `none` | `keep` | `none`: desktop màu đen. Một cửa sổ kéo qua ảnh nền gửi đi gấp đôi số byte. |
 | `A1_IDLE_HIDE` | `1` | `0` | `direct`: Windows được báo rằng màn hình của nó đang bị ẩn khi không có trình xem nào kết nối, và không dựng gì cả. |
@@ -150,6 +150,17 @@ Các biến của chính upstream (`POCKETNT_*`, trong [docs/linux.md](docs/linu
 Giới hạn container đã dùng khi đo: `--cpus 2 --cpu-shares 16 --memory 4g`. Một desktop trống giữ
 0.12 GB bộ nhớ anonymous, khi mở Edge và bốn chương trình khác là 0.46 GB, nên giới hạn bộ nhớ là
 chỗ cho những gì bạn chạy và cho file cache, không phải mức cần thiết (chưa thử giới hạn nhỏ hơn).
+
+### Hai image
+
+| Tag | Có gì | Tải về, arm64 / amd64 | `docker images`, arm64 |
+| --- | --- | --- | --- |
+| `latest` | mọi thứ mà profile `a1` dùng | 72 / 74 MB | 0.32 GB |
+| `latest-full` | thêm X server với cửa sổ của upstream (`A1_VIEWER=x11`), lavapipe của Mesa (`A1_RENDERER=lavapipe`) và ImageMagick | 252 / 253 MB | 1.09 GB |
+
+`A1_PROFILE=upstream` dùng cả hai thứ đó nên cần `latest-full`. Khi được yêu cầu một trong hai, image nhỏ nói rõ image nào có
+rồi dừng; nó không tự chuyển sang cách khác. Volume dùng chung được cho cả hai: đổi tên image rồi khởi động lại. Mọi tag khác
+cũng có bản `-full`, và `docker build --target full .` build ra nó. `vnc_host.py shot FILE.png` ghi màn hình ra PNG ở cả hai image.
 
 ## Chương trình cũ
 
@@ -284,6 +295,7 @@ mỗi loại bộ xử lý trên một runner dùng bộ xử lý đó, tổng c
 | SDL 3, Vulkan-Headers, `stb_truetype.h` | các repository GitHub của chúng | SHA-256, trong script của upstream |
 | llvm-mingw 20261215 | github.com/mstorsjo/llvm-mingw | SHA-256 |
 | zig 0.17.0 | PyPI (`ziglang`) | phiên bản |
+| noVNC 1.7.0 (MPL-2.0 và các giấy phép khác; các file giấy phép ở `/usr/share/novnc` trong image) | github.com/novnc/noVNC | SHA-256, trong Dockerfile |
 | Android NDK 29.0.14206865 | Google, qua `sdkmanager` | phiên bản |
 | Các gói Ubuntu, base image `ubuntu:24.04`, các action của GitHub | Ubuntu, Docker Hub, GitHub | theo tên hoặc tag |
 

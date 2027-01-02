@@ -75,7 +75,7 @@ lacks() {
     exit 2
 }
 [ "$A1_VIEWER" = direct ] || command -v Xvnc >/dev/null || lacks "The X server of A1_VIEWER=x11" "A1_VIEWER=direct needs nothing of it."
-[ "$A1_RENDERER" != lavapipe ] || ls /usr/share/vulkan/icd.d/lvp_icd* >/dev/null 2>&1 || lacks "Mesa's lavapipe (A1_RENDERER=lavapipe)" "A1_RENDERER=warp draws the same with Windows' own renderer."
+[ "$A1_RENDERER" != lavapipe ] || ls /usr/share/vulkan/icd.d/lvp_icd* >/dev/null 2>&1 || lacks "Mesa's lavapipe (A1_RENDERER=lavapipe)" "A1_RENDERER=warp draws Direct3D with Windows' own renderer and needs nothing of it."
 
 # ---- what the computer has to allow ----
 [ "$(getconf PAGESIZE)" = 4096 ] || { say "this kernel has memory pages of $(getconf PAGESIZE) bytes; Windows needs 4096."; exit 1; }

@@ -115,9 +115,9 @@ docker stop win11-1                                                  # Windows s
 
 | 变量 | `a1` | `upstream` | 作用 |
 | --- | --- | --- | --- |
-| `A1_VIEWER` | `direct` | `x11` | `direct`：`vnc_host.py` 就是屏幕和 VNC 服务器。`x11`：上游的 `pocketnt-desktop` 运行在带 openbox 的 Xvnc 里。拖动窗口：占一个核心的 60 %，对比 155 %。 |
+| `A1_VIEWER` | `direct` | `x11` | `direct`：`vnc_host.py` 就是屏幕和 VNC 服务器。`x11`：上游的 `pocketnt-desktop` 运行在带 openbox 的 Xvnc 里。拖动窗口：占一个核心的 60 %，对比 155 %。`x11` 需要 [`-full`](#两个镜像) 镜像。 |
 | `A1_FPS` | `30` | `60` | Windows 每秒合成、查看器每秒收到的帧数（`POCKETNT_HZ`）。60 要多花一半的处理器时间，换来每秒 35 帧。 |
-| `A1_RENDERER` | `warp` | `lavapipe` | 没有 GPU 时的 Direct3D：Microsoft 的 WARP，或者经由上游 Vulkan 路径的 Mesa lavapipe。 |
+| `A1_RENDERER` | `warp` | `lavapipe` | 没有 GPU 时的 Direct3D：Microsoft 的 WARP，或者经由上游 Vulkan 路径的 Mesa lavapipe。`lavapipe` 需要 [`-full`](#两个镜像) 镜像。 |
 | `A1_RENDER_THREADS` | `2` | `0` | lavapipe 的线程数（`0`：每个处理器一个）。 |
 | `A1_WALLPAPER` | `none` | `keep` | `none`：黑色桌面。窗口拖过壁纸图片时发送的字节数是两倍。 |
 | `A1_IDLE_HIDE` | `1` | `0` | `direct`：没有查看器连接时，告诉 Windows 它的屏幕被隐藏了，它就什么都不合成。 |
@@ -141,6 +141,17 @@ docker stop win11-1                                                  # Windows s
 测量时使用的容器限制：`--cpus 2 --cpu-shares 16 --memory 4g`。一个空桌面占用
 0.12 GB 匿名内存，打开 Edge 和另外四个程序时是 0.46 GB，所以内存限制是留给你运行的程序和文件缓存的空间，
 而不是必需的量（没有试过更小的限制）。
+
+### 两个镜像
+
+| 标签 | 内容 | 下载量，arm64 / amd64 | `docker images`，arm64 |
+| --- | --- | --- | --- |
+| `latest` | `a1` 配置用到的全部内容 | 72 / 74 MB | 0.32 GB |
+| `latest-full` | 另有带上游窗口的 X 服务器（`A1_VIEWER=x11`）、Mesa 的 lavapipe（`A1_RENDERER=lavapipe`）和 ImageMagick | 252 / 253 MB | 1.09 GB |
+
+`A1_PROFILE=upstream` 两者都用，所以需要 `latest-full`。如果向小镜像要求其中之一，它会说明哪个镜像里有，然后退出；
+不会自行换成别的方式。两个镜像可以用同一个卷：改掉镜像名再启动即可。其他标签也都有对应的 `-full`，
+`docker build --target full .` 可以构建它。两个镜像里都可以用 `vnc_host.py shot FILE.png` 把屏幕存成 PNG。
 
 ## 老程序
 
@@ -267,6 +278,7 @@ x64 构建；容器里的 GPU 不是这个镜像负责配置的东西。
 | SDL 3、Vulkan-Headers、`stb_truetype.h` | 它们的 GitHub 仓库 | SHA-256，在上游的脚本里 |
 | llvm-mingw 20261215 | github.com/mstorsjo/llvm-mingw | SHA-256 |
 | zig 0.17.0 | PyPI（`ziglang`） | 版本 |
+| noVNC 1.7.0（MPL-2.0 等；许可证文件在镜像的 `/usr/share/novnc` 里） | github.com/novnc/noVNC | SHA-256，在 Dockerfile 里 |
 | Android NDK 29.0.14206865 | Google，通过 `sdkmanager` | 版本 |
 | Ubuntu 软件包、基础镜像 `ubuntu:24.04`、GitHub 的 action | Ubuntu、Docker Hub、GitHub | 按名称或标签 |
 
