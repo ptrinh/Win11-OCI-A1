@@ -370,6 +370,8 @@ NTSYS(NtCallbackReturn) {
     u32 n = c.arg32(1);
     co->status = static_cast<NTSTATUS>(c.arg32(2));
     if (p && n && AddressSpace::get().readable(p, n)) co->out.assign(gp<u8>(p), gp<u8>(p) + n);
+    // This handler does not return, and who made the callback may have come without a signal, and not bring the signal stack back either.
+    if (g_direct && !cpu_direct(*th, c.uc)) sigaltstack(&c.uc->uc_stack, nullptr);
     jump_back(co->back);
 }
 
