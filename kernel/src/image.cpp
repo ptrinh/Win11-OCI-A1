@@ -562,7 +562,9 @@ bool origin_of(int fd, const std::string& path, Origin& o) {
 }
 
 bool same_origin(const Origin& a, const Origin& b) {
-    return !std::memcmp(a.magic, b.magic, 8) && a.device == b.device && a.inode == b.inode && a.size == b.size &&
+    // Not the device: a root that is the lower layer of an overlay has another number in each of them, and each would make all
+    // images again, which then are on disk and in memory once for each.
+    return !std::memcmp(a.magic, b.magic, 8) && a.inode == b.inode && a.size == b.size &&
            a.changed_s == b.changed_s && a.changed_ns == b.changed_ns && a.path_len == b.path_len;
 }
 
@@ -573,6 +575,22 @@ std::string shared_name(const std::string& path, bool ec = ec_view()) {
     char name[24];
     std::snprintf(name, sizeof name, "/%016llx", static_cast<unsigned long long>(h));
     return g_images + name;
+}
+
+// Images are discarded by when they were last used. The image itself is not touched for that: an overlay would copy all of it into
+// its upper layer. One that is older than a day has an empty file in "used" instead, which is touched at most once a day.
+std::string used_mark(const std::string& name) { return g_images + "/used" + name.substr(name.rfind('/')); }
+
+void note_use(const std::string& name, time_t made) {
+    const time_t now = time(nullptr);
+    if (now - made < 86400) return;
+    struct stat sb;
+    const std::string mark = used_mark(name);
+    if (stat(mark.c_str(), &sb) == 0 && now - sb.st_mtime < 86400) return;
+    if (int fd = ::open(mark.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0600); fd >= 0) {
+        futimens(fd, nullptr);
+        ::close(fd);
+    }
 }
 
 // The next address for an image, for good: they do not overlap until all have been given out.
@@ -664,8 +682,7 @@ int shared_image(const Section& sec, Origin& o) {
             std::string from(there.path_len, '\0');
             if (pread(fd, from.data(), from.size(), sb.st_size - static_cast<off_t>(kPage) + sizeof there) ==
                     static_cast<ssize_t>(from.size()) && from == sec.host_path) {
-                timespec used[2] = {{0, UTIME_OMIT}, {time(nullptr), 0}};
-                futimens(fd, used);
+                note_use(name, sb.st_mtime);
                 o = there;
                 return fd;
             }
@@ -751,8 +768,9 @@ void tidy_shared_images() {
         bool good = fstat(fd, &sb) == 0 && sb.st_size > static_cast<off_t>(kPage) &&
                     pread(fd, tail, kPage, sb.st_size - static_cast<off_t>(kPage)) == static_cast<ssize_t>(kPage);
         const u64 size = good ? static_cast<u64>(sb.st_size) : 0;
-        const time_t used = good ? sb.st_mtime : 0;
+        time_t used = good ? sb.st_mtime : 0;
         ::close(fd);
+        if (stat(used_mark(path).c_str(), &sb) == 0) used = std::max<time_t>(used, sb.st_mtime);
         Origin was, is;
         std::memcpy(&was, tail, sizeof was);
         good = good && was.path_len <= kPage - sizeof was;
@@ -761,8 +779,10 @@ void tidy_shared_images() {
         good = src >= 0 && (shared_name(from, false) == path || shared_name(from, true) == path) &&
                origin_of(src, from, is) && same_origin(was, is);
         if (src >= 0) ::close(src);
-        if (!good) unlink(path.c_str());
-        else {
+        if (!good) {
+            unlink(path.c_str());
+            unlink(used_mark(path).c_str());
+        } else {
             cached.push_back({path, size, used});
             total += size;
         }
@@ -773,6 +793,7 @@ void tidy_shared_images() {
         for (const auto& image : cached) {
             if (total <= kSharedLimit) break;
             if (unlink(image.path.c_str()) == 0) total -= image.size;
+            unlink(used_mark(image.path).c_str());
         }
     }
 }
@@ -783,6 +804,7 @@ void images_init(const std::string& root, bool tidy) {
     if (const char* e = std::getenv("POCKETNT_SHARED_IMAGES"); e && *e == '0') return;
     g_images = root + (old_cpu() ? ".images-old-cpu" : ".images");
     if (mkdir(g_images.c_str(), 0700) != 0 && errno != EEXIST) return g_images.clear();
+    mkdir((g_images + "/used").c_str(), 0700);
     for (const char* d : {"/Windows/", "/Program Files/", "/Program Files (x86)/", "/Program Files (Arm)/",
                           "/Users/user/AppData/Local/Programs/", "/Users/user/AppData/Local/Apps/2.0/"})
         g_installed.push_back(root + d);

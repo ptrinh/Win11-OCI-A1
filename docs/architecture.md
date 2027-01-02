@@ -52,7 +52,8 @@ are. For everything in `C:\Windows` and `C:\Program Files`, `image.cpp` keeps a 
 process. The pages of a DLL are then in memory once, and the phone can drop them and read them again. On the
 Pixel the desktop's 13 processes take about 255 MB this way and 620 MB without. A copy is made when an image is first
 used, and again when its file has changed. This also covers installed programs under the user's `AppData`; daily cleanup removes stale entries and trims
-the cache to 1 GiB. Verbose logs report the time spent mapping each image. Android does not
+the cache to 1 GiB. When an image was last used is the time of an empty file in `rootfs.images/used`: the image itself is only read, so roots that are
+overlays of one installed root share its images and do not each get a copy. Verbose logs report the time spent mapping each image. Android does not
 let an app run pages of a file that were written to, so code that a program patches becomes memory of its own
 (`vm.cpp`).
 
