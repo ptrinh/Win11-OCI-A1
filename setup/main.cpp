@@ -389,6 +389,20 @@ std::vector<std::pair<const Output*, std::string>> further_names(std::vector<std
         names.emplace_back(it->second, f->path);
         return true;
     });
+    // Edge has a second name for most of its data, X.DATA in ResiliencyLinks for X. In the image these are files of their own with the same
+    // contents, 200 MB. They belong to one version of Edge: an update makes a new directory and does not write into this one.
+    std::map<std::string, const Output*> edge;
+    const std::string kept = "/ResiliencyLinks/", data = ".DATA";
+    for (auto& f : files)
+        if (f->path.find("/Microsoft/Edge/Application/") != std::string::npos) edge.emplace(f->path, f.get());
+    std::erase_if(files, [&](auto& f) {
+        const size_t i = f->path.find(kept);
+        if (!f->size || i == std::string::npos || !f->path.ends_with(data)) return false;
+        const auto it = edge.find(f->path.substr(0, i + 1) + f->path.substr(i + kept.size(), f->path.size() - i - kept.size() - data.size()));
+        if (it == edge.end() || !(it->second->node->hash == f->node->hash)) return false;
+        names.emplace_back(it->second, f->path);
+        return true;
+    });
     return names;
 }
 
