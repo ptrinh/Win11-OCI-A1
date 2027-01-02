@@ -2,7 +2,8 @@
 #
 # Builds the container image for linux/arm64 and linux/amd64, each on a runner of its own processor (no
 # emulation), and publishes both under one name at ghcr.io/<owner>/<repository, lower case>: "latest" from
-# main, the branch's name from claude/** branches and manual runs, and tags a1-*.
+# main, the branch's name from claude/** branches and manual runs, and tags a1-*. The image with the X server and
+# lavapipe (Dockerfile, target "full") has the same names with -full after them.
 #
 # The kernel layer in the image is built here from the source in this repository, the way upstream's own
 # workflow (build.yml, jobs "desktop" and "apk") builds its release archives for Linux:
@@ -146,12 +147,23 @@ jobs:
           tags: local/win11-oci-a1:test
           cache-from: type=gha,scope=docker-${{ matrix.cpu }}
           cache-to: ${{ github.event_name != 'pull_request' && format('type=gha,mode=max,scope=docker-{0}', matrix.cpu) || '' }}
+      - name: Build the one with the X server and lavapipe
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: full
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: local/win11-oci-a1:full
+          cache-from: type=gha,scope=docker-full-${{ matrix.cpu }}
+          cache-to: ${{ github.event_name != 'pull_request' && format('type=gha,mode=max,scope=docker-full-{0}', matrix.cpu) || '' }}
       # Only upstream's own files for Windows (pnt*.dll, pntshell.exe, and the Vulkan driver's pntvk.json) may be there.
       - name: No Windows files in the image
         run: |
-          image=local/win11-oci-a1:test
+          for image in local/win11-oci-a1:test local/win11-oci-a1:full; do
           found=$(docker run --rm --entrypoint sh "$image" -c "find / -xdev \( -iname '*.exe' -o -iname '*.dll' -o -iname '*.esd' -o -iname '*.wim' -o -iname '*.sys' -o -iname '*.mui' \) 2>/dev/null | grep -v '^/opt/pocketnt/windows\(32\)\?/pnt[a-z0-9]*\.\(dll\|exe\)$' || true")
           if [ -n "$found" ]; then echo "unexpected files:"; echo "$found"; exit 1; fi
+          done
           docker run --rm --entrypoint sh "$image" -c 'cat /opt/pocketnt/ORIGIN; uname -m; ls -l /opt/pocketnt /opt/pocketnt/windows /opt/pocketnt/windows32'
       # What can be tried without Windows. Windows is not downloaded here: that needs a person who has a license and accepts Microsoft's terms.
       - name: It starts as far as it can without Windows
@@ -163,6 +175,18 @@ jobs:
           echo "$out"
           grep -q "No Windows is installed" <<< "$out"
           grep -q "ACCEPT_MICROSOFT_LICENSE=yes" <<< "$out"
+      - name: What is in which image
+        run: |
+          image=local/win11-oci-a1:test
+          for what in A1_RENDERER=lavapipe A1_VIEWER=x11 A1_PROFILE=upstream; do
+            out=$(docker run --rm -e $what "$image" 2>&1) && { echo "$what should have ended with an error"; exit 1; } || true
+            echo "$out"; grep -q "latest-full" <<< "$out"
+            out=$(docker run --rm -e $what local/win11-oci-a1:full 2>&1) || true
+            grep -q "No Windows is installed" <<< "$out"   # it goes on to the next question
+          done
+          docker run --rm --entrypoint sh local/win11-oci-a1:full -c 'command -v Xvnc openbox websockify xwininfo convert && ldd /opt/pocketnt/pntgpu | grep libvulkan'
+          docker run --rm --entrypoint sh "$image" -c 'cd /usr/share/novnc && ls && test -s vnc.html -a -s core/rfb.js -a -s LICENSE.txt -a -s vendor/pako/LICENSE -a -s docs/LICENSE.MPL-2.0'
+          docker images local/win11-oci-a1 --format '| {{.Tag}} | {{.Size}} |' | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Log in to GHCR
         if: github.event_name != 'pull_request'
         uses: docker/login-action@v3
@@ -184,15 +208,28 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
           outputs: type=image,name=${{ steps.name.outputs.image }},push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=docker-${{ matrix.cpu }}
+      - name: Push the full one by digest
+        if: github.event_name != 'pull_request'
+        id: full
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: full
+          platforms: ${{ matrix.platform }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+          outputs: type=image,name=${{ steps.name.outputs.image }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=docker-full-${{ matrix.cpu }}
       - name: Keep the digest
         if: github.event_name != 'pull_request'
         run: |
-          mkdir -p digests && touch "digests/$(echo '${{ steps.push.outputs.digest }}' | cut -d: -f2)"
+          mkdir -p digests/default digests/full
+          touch "digests/default/$(echo '${{ steps.push.outputs.digest }}' | cut -d: -f2)" "digests/full/$(echo '${{ steps.full.outputs.digest }}' | cut -d: -f2)"
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request'
         with:
           name: digest-${{ matrix.cpu }}
-          path: digests/*
+          path: digests
           retention-days: 1
 
   manifest:
@@ -227,5 +264,6 @@ jobs:
       - name: One name for both processors
         run: |
           image=ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')
-          docker buildx imagetools create $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") $(cd digests && printf "$image@sha256:%s " *)
+          docker buildx imagetools create $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") $(cd digests/default && printf "$image@sha256:%s " *)
+          docker buildx imagetools create $(jq -cr '.tags | map("-t " + . + "-full") | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") $(cd digests/full && printf "$image@sha256:%s " *)
           docker buildx imagetools inspect "$(jq -r '.tags[0]' <<< "$DOCKER_METADATA_OUTPUT_JSON")"
