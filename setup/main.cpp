@@ -35,6 +35,9 @@ const char* const kTypes[] = {"dll", "exe", "com", "drv", "nls", "ocx", "cpl",  
                               "tsp", "scr", "rs",  "uce", "mof", "json", "xsl", "xslt", "vbs", "js",  "cmd",
                               "bat", "dat", "gif", "png", "ico", "rll", "ime", "tbl", "wsf", "ini", "rsp",
                               "inf", "xml", "bin", "iec"};
+// ... but for OneDrive's installer, 80 MB. Windows runs it when somebody signs in for the first time, and the desktop here does not.
+// Who wants OneDrive gets a newer one from Microsoft.
+const char* const kNot = "onedrivesetup.exe";
 // ... and whole files and directories. {lang} is the language of the edition.
 const char* const kParts[] = {
     "Windows/Cursors", "Windows/Fonts", "Windows/Globalization", "Windows/Registration", "Windows/Branding",
@@ -156,7 +159,7 @@ void files_by_type(Entry& to, const Node& from) {
     for (auto& f : from.children) {
         if (f->directory()) continue;
         const size_t dot = f->name.rfind('.');
-        if (dot == std::string::npos) continue;
+        if (dot == std::string::npos || lower(f->name) == kNot) continue;
         const std::string type = lower(f->name.substr(dot + 1));
         if (std::any_of(std::begin(kTypes), std::end(kTypes), [&](const char* t) { return type == t; })) to.child(f->name).put(*f);
     }
