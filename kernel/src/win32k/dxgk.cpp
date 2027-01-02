@@ -61,12 +61,17 @@ constexpr u32 kLuidLow = 0x9A5E, kGpuLuidLow = 0x9A5F, kLuidHigh = 0;
 // The one that shows has the display: the software adapter where it is alone.
 constexpr u32 kAdapterInfo[2][5] = {{kGpu, kGpuLuidLow, kLuidHigh, 1, 0}, {kAdapter, kLuidLow, kLuidHigh, 0, 0}}, kAlone[5] = {kAdapter, kLuidLow, kLuidHigh, 1, 0};
 
+bool have_driver() {
+    static const bool yes = [] {
+        ResolvedPath rp;
+        return nt_success(resolve_nt_path(u"\\??\\C:\\Windows\\System32\\pntd3d.dll", rp)) && rp.exists;
+    }();
+    return yes;
+}
 bool have_gpu() {
     static const bool yes = [] {
         const char* v = std::getenv("POCKETNT_GPU");  // 0: do without it
-        if ((v && *v == '0') || !gpu_usable()) return false;
-        ResolvedPath rp;
-        return nt_success(resolve_nt_path(u"\\??\\C:\\Windows\\System32\\pntd3d.dll", rp)) && rp.exists;  // and the driver
+        return !(v && *v == '0') && gpu_usable() && have_driver();
     }();
     return yes;
 }
@@ -107,7 +112,9 @@ u64 memory_aside() {
             if (h.flags & 1) most = std::max(most, h.size);  // VK_MEMORY_HEAP_DEVICE_LOCAL_BIT
         if (most) return most & ~u64{0xFFFFF};
     }
-    return std::min<u64>(host_memory().total / 4, 4ull << 30) & ~u64{0xFFFFF};
+    // Games choose their textures by it, and fill it. Where the phone has 8 GB or less, Android and Windows need the rest.
+    const u64 total = host_memory().total;
+    return (total <= 9ull << 30 ? std::min<u64>(total / 8, 1ull << 30) : std::min<u64>(total / 4, 4ull << 30)) & ~u64{0xFFFFF};
 }
 
 void put(u64 at, std::u16string_view v) {
@@ -166,6 +173,12 @@ bool drop(u32 h) {
     return g_objects.erase(h) != 0;
 }
 static std::unordered_map<u32, std::weak_ptr<Object>> g_global, g_shared;
+// Also after the program has let go of it, while there is a handle to the resource.
+std::shared_ptr<Object> shared_allocation(u32 h) {
+    std::lock_guard lk(g_mu);
+    auto it = g_shared.find(h);
+    return it != g_shared.end() ? it->second.lock() : nullptr;
+}
 bool shared_known(u32 h) {
     std::lock_guard lk(g_mu);
     auto it = g_shared.find(h);
@@ -292,7 +305,8 @@ NTSYS(NtGdiDdDDIQueryAdapterInfo) {
     case 1:  // UMDRIVERNAME {version, name[260]}
         if (size < 0x20C) return st::BUFFER_TOO_SMALL;
         if (gpu && *gp<u32>(data) > 2) return 0xC000000F;  // for Direct3D 9, 10 and 11 only. STATUS_NO_SUCH_FILE
-        put(data + 4, gpu ? u"C:\\Windows\\System32\\pntd3d.dll" : u"C:\\Windows\\System32\\d3d10warp.dll");
+        // For DirectDraw (and 9) ours stands before WARP without a GPU, too: it does what WARP leaves out (d3d9.cpp).
+        put(data + 4, gpu || (!*gp<u32>(data) && have_driver()) ? u"C:\\Windows\\System32\\pntd3d.dll" : u"C:\\Windows\\System32\\d3d10warp.dll");
         return st::SUCCESS;
     case 2: {  // UMOPENGLINFO {name[260], version, flags}: what opengl32.dll loads for OpenGL after 1.1
         if (size < 0x210) return st::BUFFER_TOO_SMALL;
@@ -611,7 +625,7 @@ NTSYS(NtGdiDdDDIGetDisplayModeList) {
         auto add = [&](u32 format) { all.push_back(mode_of(m.w, m.h, format)); };
         if (m.bits == 8) continue;  // is DirectDraw's
         if (m.bits == 16) add(23 /*R5G6B5*/);
-        else add(21 /*A8R8G8B8*/), add(32 /*A8B8G8R8*/);
+        else add(21 /*A8R8G8B8*/), add(32 /*A8B8G8R8*/), add(31 /*A2B10G10R10*/);  // some games ask for the last one only
     }
     const u64 out = *gp<u64>(p + 8);
     u32& count = *gp<u32>(p + 0x10);
@@ -767,6 +781,7 @@ NTSYS(NtGdiDdDDICreateAllocation) {
         o->driver = bytes_at(data, *gp<u32>(a + 0x18));
         o->size = o->what.size;
         o->memory = *gp<u64>(a + 8);
+        o->first = flags & 1 && !i;
         PN_TRACE("    allocation kind %u %ux%u format %u pitch %u: %u bytes", o->what.kind, o->what.width, o->what.height, o->what.format,
                  o->what.pitch, o->what.size);
         if (!o->memory) {
@@ -830,6 +845,8 @@ NTSYS(NtGdiDdDDILock2) {
     u64 p = c.arg(0);
     auto o = p ? find(gp<u32>(p)[1], Object::Allocation) : nullptr;
     if (!o) return st::INVALID_PARAMETER;
+    static std::atomic<u64> locks;
+    o->locked = ++locks;
     *gp<u64>(p + 0x10) = o->memory;
     return st::SUCCESS;
 }
@@ -874,7 +891,7 @@ NTSYS(NtGdiDdDDIShareObjects) {
         if (it == g_objects.end()) return st::INVALID_PARAMETER;
         o->objects.push_back(it->second);
     }
-    put_word(c.arg(4), handles().insert(o, c.arg32(3)));
+    put_word(c.arg(4), handles().insert(o, c.arg32(3), handle_attributes(c.arg(2))));
     return st::SUCCESS;
 }
 
@@ -882,6 +899,12 @@ namespace dxgk {
 std::vector<Entry> shared_objects(u64 handle, NTSTATUS& s) {
     auto o = ref_as<Shared>(handle, pn::ObjType::Graphics, s);
     return o ? o->objects : std::vector<Entry>();
+}
+std::vector<Entry> shared_objects(const pn::Object& handle) { return static_cast<const Shared&>(handle).objects; }
+std::shared_ptr<pn::Object> handle_for(std::vector<Entry> all) {
+    auto o = std::make_shared<Shared>();
+    o->objects = std::move(all);
+    return o;
 }
 }  // namespace dxgk
 
@@ -1247,6 +1270,44 @@ static Window* whole_screen_window() {
     return nullptr;
 }
 
+// The surfaces of 8 bits that DirectDraw has for a screen with a palette: the one that is shown, or the newest of those behind it.
+static std::shared_ptr<Object> palette_surface(bool shown) {
+    std::shared_ptr<Object> best;
+    std::lock_guard lk(g_mu);
+    for (auto& [h, o] : g_objects)
+        if (o->type == Object::Allocation && o->what.format == 113 && o->memory && i32(o->what.width) == screen_w() && i32(o->what.height) == screen_h() &&
+            o->first == shown && (!best || o->locked > best->locked))
+            best = o;
+    return best;
+}
+
+bool dxgk::show_palette_surface(Call& c) {
+    if (!has_palette()) return false;
+    auto o = palette_surface(true);
+    if (!o) return false;
+    {
+        std::unique_lock lk(g_mu);  // what was drawn to it has to be there
+        g_work_done.wait_for(lk, std::chrono::milliseconds(500), [] {
+            return std::none_of(g_objects.begin(), g_objects.end(), [](auto& x) { return x.second->type == Object::Context && (x.second->pending || !x.second->work.empty()); });
+        });
+    }
+    std::vector<u32> made;
+    to_8_bits(o->what, o->memory, made);
+    UserGuard lock;
+    Window* w = whole_screen_window();
+    if (!w) return true;  // minimized
+    const u64 hwnd = w->hwnd;
+    put_on_screen(c, w);
+    if (!(w = window(hwnd))) return true;
+    Bitmap b;
+    b.width = i32(o->what.width), b.height = i32(o->what.height);
+    b.dib_bits = reinterpret_cast<u64>(made.data()), b.dib_stride = b.width * 4;
+    const u64 h = window_dc(w, false);
+    if (auto d = dc_get(h)) put_frame(*d, Rect{0, 0, w->client().width(), w->client().height()}, b, Rect{0, 0, b.width, b.height}, false, true);
+    release_dc(h);
+    return true;
+}
+
 // D3DKMT_PRESENT {hContext, hWindow@8, source@0x10, hSource@0x14, hDestination, colour@0x1C, destination rect@0x20,
 // source rect@0x30, sub rects@0x40, rects*@0x48, present count@0x50, interval@0x54, flags@0x58, ...}
 NTSYS(NtGdiDdDDIPresent) {
@@ -1256,6 +1317,10 @@ NTSYS(NtGdiDdDDIPresent) {
     u32 flags = p ? *gp<u32>(p + 0x58) : 0;
     PN_TRACE("    present to %llx, flags %x, interval %u, %u rects", p ? *gp<u64>(p + 8) : 0, flags, p ? *gp<u32>(p + 0x54) : 0, p ? *gp<u32>(p + 0x40) : 0);
     if (!ctx || !src || !src->memory) return st::INVALID_PARAMETER;
+    // DirectDraw shows the surfaces behind the first one in colours that WARP has made of them. But WARP does not hear of the palette,
+    // so they are black: the surface itself is shown, as the first one is.
+    if (has_palette() && src->what.kind == 3 && src->what.format == 87 && i32(src->what.width) == screen_w() && i32(src->what.height) == screen_h())
+        if (auto o = palette_surface(false)) src = o;
     auto& a = src->what;
     // DXGI formats: B8G8R8A8, B8G8R8X8 and R8G8B8A8, each with their sRGB and typeless kin.
     bool bgra = (a.format >= 87 && a.format <= 88) || (a.format >= 90 && a.format <= 93), rgba = a.format >= 27 && a.format <= 29;
@@ -1281,9 +1346,22 @@ NTSYS(NtGdiDdDDIPresent) {
     const bool has_win = whole || *gp<u64>(p + 8) != 0;
     const u32 serial = gpu_submitted();
     ::gpu::DirectFrame direct{};
-    const bool was_direct = gpu && gpu_direct_take_frame(src->memory, a.size, a.mips, direct);
+    bool was_direct = gpu && gpu_direct_take_frame(src->memory, a.size, a.mips, direct);
+    if (gpu) {
+        // The driver knows the images by their size alone: it may have drawn for DirectComposition there, or for another window. Such a
+        // frame is shown from memory, as all others are.
+        u64 hwnd = *gp<u64>(p + 8);
+        if (whole) {
+            UserGuard lock;
+            if (Window* w = whole_screen_window()) hwnd = w->hwnd;
+        }
+        gpu_direct_others(a.width, a.height, hwnd);
+        if (was_direct && !gpu_direct_is_of(hwnd, direct)) {
+            if (gpu_direct_read(direct)) rgba = true;
+            was_direct = false;
+        }
+    }
     const bool later = gpu && has_win && !other_bits && (was_direct || (!(flags & 1) && !gpu_done(serial)));
-    if (was_direct && !later) gpu_direct_read(direct);  // for another way to present than the one before
     if (gpu && !later) frames_shown(), gpu_wait(serial);
     std::vector<u32> made;
     if (other_bits) to_8_bits(a, src->memory, made);
@@ -1335,12 +1413,19 @@ NTSYS(NtGdiDdDDIPresent) {
         if (*gp<float>(p + 0x1F0) > 0 && cx > 0 && cy > 0) beside = to, to = Rect{0, 0, cx, cy};
     }
     const bool direct_ok = gpu && has_win && !other_bits && beside.empty() &&
-                           gpu_direct_supported() && !w->layered && !w->overlays && w->visible() &&
+                           gpu_direct_supported() && !w->layered && !w->top()->sheer && !w->overlays && w->visible() &&
                            !wanted(w->hwnd) && gpu_direct_turn(w->hwnd) &&
                            to.left == 0 && to.top == 0 &&
                            to.width() == w->client().width() && to.height() == w->client().height() &&
                            from.left == 0 && from.top == 0 &&
                            from.width() == static_cast<i32>(a.width) && from.height() == static_cast<i32>(a.height);
+    if (direct_ok && !gpu_direct_fits(a.width, a.height, w->hwnd)) {
+        const u64 hwnd = w->hwnd;
+        lock.reset();
+        copy_direct();  // the last frame of another window, or of another size, is only in the images that go now
+        lock.emplace();
+        if (!(w = window(hwnd))) return done();
+    }
     if (direct_ok) gpu_direct_ensure(a.width, a.height, w->hwnd);
     else if (gpu) gpu_direct_disable(a.width, a.height, w->hwnd);
 
@@ -1353,14 +1438,14 @@ NTSYS(NtGdiDdDDIPresent) {
     if (beside.right > to.right || beside.bottom > to.bottom)
         for (u32 i = 0; i < 3; ++i) color = color << 8 | static_cast<u32>(std::clamp(gp<float>(p + 0x1E4)[i], 0.0f, 1.0f) * 255 + 0.5f);
     // By value: a frame that comes later is shown after this call has returned. src keeps its memory until then.
-    auto show = [src, b, hwnd = w->hwnd, to, from, beside, color, rgba = rgba || was_direct, flips = *gp<u32>(p + 0x168) == 2] {
+    auto show = [src, b, hwnd = w->hwnd, to, from, beside, color, rgba = rgba || was_direct, no_alpha = a.format == 88, flips = *gp<u32>(p + 0x168) == 2] {
         UserGuard lock;
         Window* w = window(hwnd);
         if (!w) return;  // closed meanwhile
         if (flips) ++w->flips;
         u64 h = window_dc(w, false);
         if (auto d = dc_get(h)) {
-            put_frame(*d, to, *b, from, rgba);
+            put_frame(*d, to, *b, from, rgba, flips || no_alpha);  // one that flips covers what is behind it, whatever its alpha
             if (beside.right > to.right || beside.bottom > to.bottom) {
                 fill(*d, {to.right, 0, beside.right, beside.bottom}, color);
                 fill(*d, {0, to.bottom, std::min(to.right, beside.right), beside.bottom}, color);
@@ -1444,8 +1529,8 @@ NTSYS(NtGdiDdDDICreateDCFromMemory) {
     u64 p = c.arg(0);
     if (!p || !*gp<u64>(p)) return st::INVALID_PARAMETER;
     u32 format = *gp<u32>(p + 8);
-    const bool deep = format == 21 || format == 22;  // A8R8G8B8, X8R8G8B8; the others are R5G6B5, X1R5G5B5 and A1R5G5B5
-    if (!deep && (format < 23 || format > 25)) {
+    const bool deep = format == 21 || format == 22, indexed = format == 41;  // A8R8G8B8, X8R8G8B8; P8; the others are R5G6B5, X1R5G5B5 and A1R5G5B5
+    if (!deep && !indexed && (format < 23 || format > 25)) {
         PN_INFO("[dxgk] a DC on format %u is not supported", format);
         return st::INVALID_PARAMETER;
     }
@@ -1454,9 +1539,15 @@ NTSYS(NtGdiDdDDICreateDCFromMemory) {
     b->height = gp<i32>(p + 0xC)[1];
     b->dib_bits = *gp<u64>(p);
     b->dib_stride = gp<u32>(p + 0xC)[2];
-    if (b->width <= 0 || b->height <= 0 || b->dib_stride / (deep ? 4 : 2) < u32(b->width)) return st::INVALID_PARAMETER;
+    if (b->width <= 0 || b->height <= 0 || b->dib_stride / (deep ? 4 : indexed ? 1 : 2) < u32(b->width)) return st::INVALID_PARAMETER;
     if (!deep) {
-        b->bpp = 16;
+        b->bpp = indexed ? 8 : 16;
+        if (indexed) {  // the surface's own colours, or those of the screen
+            const auto screen = screen_palette();
+            b->colors.assign(screen.begin(), screen.end());
+            if (const u64 own = *gp<u64>(p + 0x20))
+                for (u32 i = 0; i < 256; ++i) b->colors[i] = 0xFF000000 | gp<u8>(own)[4 * i] << 16 | gp<u8>(own)[4 * i + 1] << 8 | gp<u8>(own)[4 * i + 2];
+        }
         if (format == 23) b->masks[0] = 0xF800, b->masks[1] = 0x7E0;
         b->keeps = format == 25;
         b->shadow = true;

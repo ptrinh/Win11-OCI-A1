@@ -176,6 +176,7 @@
     <string name="lost_title">Windows 已停止</string>
     <string name="lost_about">Windows 意外退出，反馈报告里有详细信息。</string>
     <string name="lost_killed">安卓结束了 Windows，原因是要释放内存，或者 Windows 的进程太多。关闭其他应用、少开几个程序，可能会好一些。如果经常这样，可以在安卓的开发者选项里打开“停止限制子进程”（部分手机有这一项）。</string>
+    <string name="lost_killed_old">安卓结束了 Windows，原因是要释放内存，或者 Windows 的进程太多。关闭其他应用、少开几个程序，可能会好一些。如果经常这样，下方的“怎么办”会告诉你如何在这台设备上取消这个限制。</string>
     <string name="lost_forbidden">这台手机的安卓系统禁止了 PocketNT 需要的某个操作。请提交反馈，方便我们修复。</string>
     <string name="lost_crashed">PocketNT 崩溃了（信号 %1$d）。请提交反馈，方便我们修复。</string>
     <string name="lost_fatal">PocketNT 无法继续运行：%1$s</string>
@@ -329,6 +330,14 @@
     <string name="kept_battery">允许 PocketNT 在后台运行</string>
     <string name="kept_battery_about">在“电池”里选择无限制。</string>
     <string name="kept_more">了解更多</string>
+    <string name="kept_adb">用电脑关闭这个限制</string>
+    <string name="kept_adb_about">通过 adb 执行一次；这个安卓版本没有对应的开关。</string>
+    <string name="kept_adb_1213">在开启 USB 调试的情况下把设备连接到电脑，然后运行下面这一行一次：\n\n%1$s</string>
+    <string name="kept_adb_12">Android 12 只有限制本身，没有开关。在开启 USB 调试的情况下把设备连接到电脑，然后运行下面这一行一次：\n\n%1$s\n\n安卓之后可能会重新设回这个限制；如果这样，再运行一次。</string>
+    <string name="kept_adb_copy">复制</string>
+    <string name="kept_adb_copied">已复制</string>
+    <string name="kept_huawei">在华为的“应用启动管理”里允许 PocketNT 保持运行</string>
+    <string name="kept_huawei_about">在那里关闭 PocketNT 的“自动管理”，然后打开出现的三项：允许自启动、允许关联启动、允许后台活动。</string>
     <string name="bar_clean">清理空间</string>
     <string name="clean_looking">正在查找可以清理的内容…</string>
     <string name="clean_nothing">没有可以清理的内容。</string>

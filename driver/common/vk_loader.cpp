@@ -4,6 +4,7 @@
 #include <dirent.h>
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -321,8 +322,20 @@ std::vector<Candidate> chosen_driver() {
 constexpr off_t kMostTries = 2;
 std::string g_beside;  // the folder, while this process is counted
 
+// Programs start and end at the same time.
+struct Turn {
+    int fd;
+    explicit Turn(const std::string& dir) : fd(open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC)) {
+        if (fd >= 0) flock(fd, LOCK_EX);
+    }
+    ~Turn() {
+        if (fd >= 0) close(fd);
+    }
+};
+
 bool gave_up(const std::string& driver, bool count) {
     const std::string dir = dirname_of(driver);
+    Turn turn(dir);
     if (is_regular_file(dir + "/works")) return false;
     const std::string file = dir + "/tries";
     struct stat st{};
@@ -340,6 +353,7 @@ bool gave_up(const std::string& driver, bool count) {
 void settle(bool drew) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (g_beside.empty()) return;
+    Turn turn(g_beside);
     const std::string file = g_beside + "/tries";
     if (drew) {
         if (const int fd = open((g_beside + "/works").c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0600); fd >= 0) close(fd);
@@ -348,6 +362,11 @@ void settle(bool drew) {
         (void)!truncate(file.c_str(), st.st_size - 1);
     }
     g_beside.clear();
+}
+
+bool counted() {
+    std::lock_guard<std::mutex> lk(g_mu);
+    return g_is_custom && !g_beside.empty();
 }
 
 bool init(bool verbose, Use use) {

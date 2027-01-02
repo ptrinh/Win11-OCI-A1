@@ -40,15 +40,16 @@ CurIcon* find(u64 h) {
     return it == cursors().all.end() ? nullptr : &it->second;
 }
 
-CurIcon& new_curicon(u32 tid, bool icon) {
+CurIcon* new_curicon(u32 tid, bool icon) {
     u64 obj = heap_alloc(0x40);
     u64 h = handle_alloc(TYPE_CURSOR, obj, tid);
+    if (!h) return heap_free(obj), nullptr;
     CurIcon& ci = cursors().all[h];
     ci.h = h;
     ci.obj = obj;
     ci.icon = icon;
     ci.pid = tid ? current_pid() : 0;
-    return ci;
+    return &ci;
 }
 
 // A UNICODE_STRING that may hold an integer resource id in its Buffer.
@@ -120,7 +121,9 @@ u64 system_cursor(u32 id) {
     for (auto& [h, ci] : cursors().all)
         if (ci.shared && !ci.pid && !ci.icon && ci.res_id == id && ci.res_name.empty() && (ci.module.empty() || ci.module == u"USER32")) return h;
     // Nothing draws it here, so it needs no picture.
-    CurIcon& ci = new_curicon(0, false);
+    CurIcon* made = new_curicon(0, false);
+    if (!made) return 0;
+    CurIcon& ci = *made;
     ci.module = u"USER32";
     ci.res_id = id;
     ci.shared = true;
@@ -246,9 +249,12 @@ NTSYS(NtUserFindExistingCursorIcon) {
         if (ci.shared && (!ci.pid || ci.pid == current_pid()) && ci.icon == icon && ci.module == mod && ci.res_id == id && ci.res_name == name &&
             (!cx || !ci.frame.cx || ci.frame.cx == cx))
             return h;
-    if (!icon && id >= 32512 && id <= 32672 && (mod.empty() || mod == u"USER32")) {
-        // A system cursor: nothing draws it here, so it needs no picture.
-        CurIcon& ci = new_curicon(0, false);
+    if (!icon && id >= 32512 && id <= 32672 && !(id >= 32652 && id <= 32662) && (mod.empty() || mod == u"USER32")) {
+        // A system cursor: nothing draws it here, so it needs no picture. Those for scrolling with the middle button, 32652 to 32662, are
+        // not drawn here: user32 has them, and loads them itself when none is found.
+        CurIcon* made = new_curicon(0, false);
+        if (!made) return 0;
+        CurIcon& ci = *made;
         ci.module = mod;
         ci.res_id = id;
         ci.shared = true;
@@ -261,7 +267,9 @@ NTSYS(NtUserFindExistingCursorIcon) {
         i32 size = cx ? cx : 32;
         std::vector<u32> pixels = user32_icon(kGroups[id - 32512], size);
         if (pixels.empty()) return 0;
-        CurIcon& ci = new_curicon(0, true);
+        CurIcon* made = new_curicon(0, true);
+        if (!made) return 0;
+        CurIcon& ci = *made;
         ci.module = mod;
         ci.res_id = id;
         ci.shared = true;
@@ -277,7 +285,11 @@ NTSYS(NtUserFindExistingCursorIcon) {
 }
 
 // NtUserCreateEmptyCursorObject(bIcon) -> handle
-NTSYS(NtUserCreateEmptyCursorObject) { return new_curicon(w32(c).tid, c.arg32(0) != 0).h; }
+NTSYS(NtUserCreateEmptyCursorObject) {
+    if (const CurIcon* ci = new_curicon(w32(c).tid, c.arg32(0) != 0)) return ci->h;
+    set_last_error(c, 1158);  // ERROR_NO_MORE_USER_HANDLES
+    return 0;
+}
 
 // NtUserSetCursorIconData(h, UNICODE_STRING* module, UNICODE_STRING* resource, CURSORDATA*)
 static u64 set_icon_data(Call& c) {

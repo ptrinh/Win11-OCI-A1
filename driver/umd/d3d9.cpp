@@ -2032,11 +2032,134 @@ HRESULT WINAPI close_adapter(HANDLE) { return S_OK; }
 
 }  // namespace
 
+// ---- DirectDraw ----
+//
+// It gets Windows' own driver, which draws with the processor and leaves one thing to those of graphics cards: in 16 bits, a copy between two
+// surfaces that leaves out the pixels of one colour says that it went well, and copies nothing. Older games draw their figures and texts
+// that way. In 32 bits it mixes this colour into its neighbours when the picture changes its size. And in 8 bits it fills surfaces with nought,
+// whatever colour it is asked for. So these copies and fills are made here.
+
+namespace keyed {
+
+HRESULT (WINAPI* g_create_device)(HANDLE, CreateDeviceArgs*);
+HRESULT (WINAPI* g_create)(HANDLE, CreateResourceArgs*);
+HRESULT (WINAPI* g_destroy)(HANDLE, HANDLE);
+HRESULT (WINAPI* g_lock)(HANDLE, LockArgs*);
+HRESULT (WINAPI* g_unlock)(HANDLE, UnlockArgs*);
+HRESULT (WINAPI* g_blit)(HANDLE, BltArgs*);
+HRESULT (WINAPI* g_fill)(HANDLE, ColorFillArgs*);
+
+SRWLOCK g_guard = SRWLOCK_INIT;
+std::map<HANDLE, UINT> g_formats;
+
+struct Pixel { u32 bytes, colour; };  // the bits that are its colour, and not its alpha
+Pixel pixel_of(HANDLE resource) {
+    AcquireSRWLockShared(&g_guard);
+    auto it = g_formats.find(resource);
+    const UINT format = it == g_formats.end() ? 0 : it->second;
+    ReleaseSRWLockShared(&g_guard);
+    switch (format) {
+    case 21: case 22: return {4, 0xFFFFFF};  // A8R8G8B8, X8R8G8B8
+    case 23: return {2, 0xFFFF};             // R5G6B5
+    case 24: case 25: return {2, 0x7FFF};    // X1R5G5B5, A1R5G5B5
+    case 41: case 113: return {1, 0xFF};     // P8
+    }
+    return {};
+}
+
+HRESULT WINAPI create(HANDLE h, CreateResourceArgs* a) {
+    const HRESULT e = g_create(h, a);
+    if (e >= 0) {
+        AcquireSRWLockExclusive(&g_guard);
+        g_formats[a->resource] = a->format;
+        ReleaseSRWLockExclusive(&g_guard);
+    }
+    return e;
+}
+HRESULT WINAPI destroy(HANDLE h, HANDLE resource) {
+    AcquireSRWLockExclusive(&g_guard);
+    g_formats.erase(resource);
+    ReleaseSRWLockExclusive(&g_guard);
+    return g_destroy(h, resource);
+}
+
+u32 read(const u8* p, u32 bytes) {
+    u32 v = 0;
+    memcpy(&v, p, bytes);
+    return v;
+}
+
+HRESULT WINAPI blit(HANDLE h, BltArgs* a) {
+    enum : u32 { KeyOfSource = 4, KeyOfTarget = 8, MirrorAcross = 0x10, MirrorDown = 0x20, Known = 0x3F };
+    const Pixel px = pixel_of(a->from);
+    const RECT &f = a->from_rect, &t = a->to_rect;
+    const LONG fw = f.right - f.left, fh = f.bottom - f.top, tw = t.right - t.left, th = t.bottom - t.top;
+    if (!(a->flags & (KeyOfSource | KeyOfTarget)) || a->flags & ~Known || !px.bytes || px.bytes != pixel_of(a->to).bytes || fw <= 0 || fh <= 0 || tw <= 0 || th <= 0 ||
+        f.left < 0 || f.top < 0 || t.left < 0 || t.top < 0)
+        return g_blit(h, a);
+    LockArgs l = {};
+    l.resource = a->from, l.sub = a->from_sub, l.flags = LReadOnly;
+    if (const HRESULT e = g_lock(h, &l); e < 0) return e;
+    // Both may be parts of one surface, which can be locked once, and may overlap.
+    std::vector<u8> from(size_t(fw) * fh * px.bytes);
+    for (LONG y = 0; y < fh; ++y) memcpy(&from[size_t(y) * fw * px.bytes], static_cast<u8*>(l.data) + size_t(f.top + y) * l.row + f.left * px.bytes, size_t(fw) * px.bytes);
+    UnlockArgs done = {a->from, a->from_sub, 0};
+    g_unlock(h, &done);
+    l = {};
+    l.resource = a->to, l.sub = a->to_sub;
+    if (const HRESULT e = g_lock(h, &l); e < 0) return e;
+    const u32 key = a->key & px.colour;
+    for (LONG y = 0; y < th; ++y) {
+        const LONG row = LONG(LONGLONG(a->flags & MirrorDown ? th - 1 - y : y) * fh / th);
+        const u8* line = &from[size_t(row) * fw * px.bytes];
+        u8* out = static_cast<u8*>(l.data) + size_t(t.top + y) * l.row + t.left * px.bytes;
+        for (LONG x = 0; x < tw; ++x, out += px.bytes) {
+            const u8* in = line + LONG(LONGLONG(a->flags & MirrorAcross ? tw - 1 - x : x) * fw / tw) * px.bytes;
+            if (a->flags & KeyOfSource && (read(in, px.bytes) & px.colour) == key) continue;
+            if (a->flags & KeyOfTarget && (read(out, px.bytes) & px.colour) != key) continue;
+            memcpy(out, in, px.bytes);
+        }
+    }
+    done = {a->to, a->to_sub, 0};
+    return g_unlock(h, &done);
+}
+
+HRESULT WINAPI fill(HANDLE h, ColorFillArgs* a) {
+    if (pixel_of(a->resource).bytes != 1) return g_fill(h, a);
+    LockArgs l = {};
+    l.resource = a->resource, l.sub = a->sub;
+    if (const HRESULT e = g_lock(h, &l); e < 0) return e;
+    for (LONG y = a->rect.top; y < a->rect.bottom; ++y)
+        if (a->rect.right > a->rect.left) memset(static_cast<u8*>(l.data) + size_t(y) * l.row + a->rect.left, a->color & 0xFF, a->rect.right - a->rect.left);
+    UnlockArgs done = {a->resource, a->sub, 0};
+    return g_unlock(h, &done);
+}
+
+template <typename F>
+void take(void*& place, F*& theirs, F* ours) {
+    theirs = reinterpret_cast<F*>(place);
+    place = reinterpret_cast<void*>(ours);
+}
+
+HRESULT WINAPI create_device(HANDLE h, CreateDeviceArgs* a) {
+    const HRESULT e = g_create_device(h, a);
+    enum { Lock = 35, Unlock = 36, Destroy = 38, Blt = 55, Fill, Create = 128 };  // D3DDDI_DEVICEFUNCS, by position, as above
+    void** t = a->funcs;
+    if (e < 0 || !t[Lock] || !t[Unlock] || !t[Destroy] || !t[Blt] || !t[Fill] || !t[Create]) return e;
+    g_lock = reinterpret_cast<decltype(g_lock)>(t[Lock]), g_unlock = reinterpret_cast<decltype(g_unlock)>(t[Unlock]);
+    take(t[Destroy], g_destroy, destroy), take(t[Blt], g_blit, blit), take(t[Fill], g_fill, fill), take(t[Create], g_create, create);
+    return e;
+}
+
+}  // namespace keyed
+
 extern "C" HRESULT WINAPI OpenAdapter(OpenAdapterArgs* a) {
     if (a->interface_version != 9 || !Client::get()) {  // DirectDraw and what came before 9: Windows' own driver, which draws with the processor
         HMODULE warp = LoadLibraryW(L"d3d10warp.dll");
         auto open = warp ? reinterpret_cast<HRESULT (WINAPI*)(OpenAdapterArgs*)>(reinterpret_cast<void*>(GetProcAddress(warp, "OpenAdapter"))) : nullptr;
-        return open ? open(a) : E_FAIL;
+        const HRESULT e = open ? open(a) : E_FAIL;
+        if (e >= 0 && a->interface_version < 9) keyed::take(a->funcs->create_device, keyed::g_create_device, keyed::create_device);
+        return e;
     }
     a->funcs->caps = fn(caps), a->funcs->create_device = fn(create_device), a->funcs->close = fn(close_adapter);
     a->adapter = a->funcs;

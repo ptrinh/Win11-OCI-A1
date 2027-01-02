@@ -1,0 +1,6 @@
+a mandatory one off: 0, error 1310, 0 changed
+the same on: 1, error 0, 0 changed
+one that it is not in: 1, error 1300, 0 changed
+back to how it was: 1, error 0, 0 changed
+all as before: 1
+[exit 0]

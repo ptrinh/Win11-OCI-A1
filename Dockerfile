@@ -10,9 +10,9 @@ FROM ubuntu:24.04
 # processor (the workflow builds both from the source in this repository, .github/workflows/docker.yml), that
 # one is used. Otherwise upstream's published release of this version is downloaded and checked against
 # the checksum for this processor.
-ARG POCKETNT_VERSION=0.6.2
-ARG POCKETNT_SHA256_ARM64=b8c38674f927a013661c7c628afb522673d328d7e8018e3ef21bd0ba941ec328
-ARG POCKETNT_SHA256_X64=faec4cc835574b2b23f1ce0910b58b89ae9cf519ba9c468caa6397506ee39cdd
+ARG POCKETNT_VERSION=0.6.3
+ARG POCKETNT_SHA256_ARM64=6d4dc66590bcb3921bdfaf3ff87a89761b44e7e0ea39c3590d59e199fa2acd79
+ARG POCKETNT_SHA256_X64=7bd7d6b136b44fee0aecdcfe5130b8aa8f7c6b1c39e5bd967eb601bc9ef563db
 ARG TARGETARCH
 
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \

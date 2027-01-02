@@ -466,19 +466,32 @@ abstract class PanelActivity extends Activity implements Link.Listener {
         return prefs.getInt(displayProfile() + key, prefs.getInt(key, fallback));
     }
 
+    /** The external display has a shape and a resolution of its own, however the phone is held meanwhile. */
+    static final String EXTERNAL_PROFILE = "external ";
+
+    protected String pictureProfile() {
+        return isExternalOutputActive() ? EXTERNAL_PROFILE : displayProfile();
+    }
+
+    /** As displayValue, for what describes the picture: the phone's own, or the external display's while that shows it. */
+    protected int pictureValue(String key, int fallback) {
+        SharedPreferences prefs = getSharedPreferences("app", MODE_PRIVATE);
+        return prefs.getInt(pictureProfile() + key, prefs.getInt(key, fallback));
+    }
+
     /** Saved render resolution percent (100 = Native, 75, 50, 35, 25, or 0 = Custom WxH). */
     protected int savedResScale() {
-        int r = displayValue(PREF_RES_SCALE, 100);
+        int r = pictureValue(PREF_RES_SCALE, 100);
         if (r == 0 || r == 25 || r == 35 || r == 50 || r == 75 || r == 100) return r;
         return 100;
     }
 
     protected int savedCustomResW() {
-        return Math.max(320, Math.min(4096, displayValue(PREF_RES_W, 1280)));
+        return Math.max(320, Math.min(4096, pictureValue(PREF_RES_W, 1280)));
     }
 
     protected int savedCustomResH() {
-        return Math.max(240, Math.min(4096, displayValue(PREF_RES_H, 720)));
+        return Math.max(240, Math.min(4096, pictureValue(PREF_RES_H, 720)));
     }
 
     /** How large Windows shows things: on a phone's screen about twice as large as on a monitor, so that they can be touched. */
@@ -508,6 +521,10 @@ abstract class PanelActivity extends Activity implements Link.Listener {
         if (res == 0) {
             int pw = (panel != null && panel.getWidth() > 0) ? panel.getWidth() : getResources().getDisplayMetrics().widthPixels;
             int ph = (panel != null && panel.getHeight() > 0) ? panel.getHeight() : getResources().getDisplayMetrics().heightPixels;
+            if (isExternalOutputActive() && session.external().rawWidth() > 0 && session.external().rawHeight() > 0) {
+                pw = session.external().rawWidth();
+                ph = session.external().rawHeight();
+            }
             float ratio = Math.min(1f, Math.min(savedCustomResW() / (float) Math.max(1, pw), savedCustomResH() / (float) Math.max(1, ph)));
             return Math.max(96, Math.min(480, Math.round(baseDpi * ratio)));
         }
@@ -674,7 +691,10 @@ abstract class PanelActivity extends Activity implements Link.Listener {
         phoneControl.setVisibility(View.GONE);
         frame.addView(shortcuts, new FrameLayout.LayoutParams(-2, -2));
         panel.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-            if (r - l != or - ol || b - t != ob - ot) onSize();
+            if (r - l == or - ol && b - t == ob - ot) return;
+            final boolean turned = (r - l > b - t) != (or - ol > ob - ot) && panel.fits();
+            onSize();
+            if (turned) panel.awaitPicture();
         });
 
         bar = new FrameLayout(this);
@@ -1344,6 +1364,16 @@ abstract class PanelActivity extends Activity implements Link.Listener {
         if (session.awake() && !isExternalOutputActive()) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (awakeButton != null) awakeButton.setText(session.wantsAwake() ? "\u2713 " + getString(R.string.bar_awake) : getString(R.string.bar_awake));
+        matchBrightness();
+    }
+
+    /** As it was chosen in Quick Settings; otherwise Android decides. */
+    void matchBrightness() {
+        WindowManager.LayoutParams at = getWindow().getAttributes();
+        float want = session.phoneStatus().windowBrightness();
+        if (at.screenBrightness == want) return;
+        at.screenBrightness = want;
+        getWindow().setAttributes(at);
     }
 
     private TextView awakeButton;
@@ -1361,6 +1391,7 @@ abstract class PanelActivity extends Activity implements Link.Listener {
         if (panel == null) return;
         panel.toggleMouse();
         refreshMouseDock();
+        if (session != null) session.phoneStatus().push(false);
     }
 
     private void refreshMouseDock() {
@@ -1481,6 +1512,11 @@ abstract class PanelActivity extends Activity implements Link.Listener {
     void askForMicrophone() {
         if (!isDestroyed() && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, 1);
+    }
+
+    void askForCamera() {
+        if (!isDestroyed() && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(new String[] {Manifest.permission.CAMERA}, 4);
     }
 
     // ---- Small view helpers ----

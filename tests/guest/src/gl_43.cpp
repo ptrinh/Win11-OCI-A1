@@ -4,6 +4,7 @@
 #include <GL/gl.h>
 #include <GL/glext.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define NEEDS(X) X(CREATESHADER, CreateShader) X(SHADERSOURCE, ShaderSource) X(COMPILESHADER, CompileShader) X(GETSHADERINFOLOG, GetShaderInfoLog) X(GETSHADERIV, GetShaderiv) \
@@ -479,6 +480,16 @@ int main() {
     printf("without a wish: %.3s\n", reinterpret_cast<const char*>(glGetString(GL_VERSION)));
     const int wish[] = {0x2091, 4, 0x2092, 3, 0x9126, 1, 0};
     const auto make = reinterpret_cast<HGLRC(WINAPI*)(HDC, HGLRC, const int*)>(wglGetProcAddress("wglCreateContextAttribsARB"));
+    // Without a version, or with 1.0, a program gets the newest there is (wgpu asks so).
+    const int open[] = {0x9126, 1, 0}, first[] = {0x2091, 1, 0x2092, 0, 0};
+    const int* any_of[] = {open, first};
+    for (const int* x : any_of) {
+        HGLRC any = make(dc, nullptr, x);
+        if (!any || !wglMakeCurrent(dc, any)) return printf("no OpenGL of any version: %lu\n", GetLastError()), 1;
+        const char* v = reinterpret_cast<const char*>(glGetString(GL_VERSION));
+        printf("of any version: %s\n", v && atof(v) >= 4.3 ? "4.3 or newer" : v);
+        wglMakeCurrent(dc, gl), wglDeleteContext(any);
+    }
     gl = make(dc, nullptr, wish);
     if (!gl || !wglMakeCurrent(dc, gl)) return printf("no OpenGL 4.3: %lu\n", GetLastError()), 1;
     printf("with one: %.3s, %.4s\n", reinterpret_cast<const char*>(glGetString(GL_VERSION)), reinterpret_cast<const char*>(glGetString(GL_SHADING_LANGUAGE_VERSION)));

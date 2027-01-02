@@ -163,6 +163,48 @@ std::shared_ptr<Dc> dc_get(u64 hdc) {
     return d;
 }
 
+// What GetDeviceCaps says of the one device.
+static u64 device_cap(u32 index) {
+    if (has_palette()) {  // DirectDraw sets one only where there is one
+        switch (index) {
+        case 12: return 8;
+        case 38: return 0x7E99 | 0x100;  // RC_PALETTE
+        case 104: return 256;
+        case 106: return 20;  // NUMRESERVED
+        case 108: return 18;
+        }
+    }
+    switch (index) {
+    case 0: return 0x4000;  // DRIVERVERSION
+    case 2: return 1;     // TECHNOLOGY: DT_RASDISPLAY
+    case 4: return 340;   // HORZSIZE mm
+    case 6: return 190;   // VERTSIZE
+    case 8: return static_cast<u64>(screen()->width);   // HORZRES
+    case 10: return static_cast<u64>(screen()->height); // VERTRES
+    case 12: return 32;   // BITSPIXEL
+    case 14: return 1;    // PLANES
+    case 16: case 18: return static_cast<u64>(-1);  // NUMBRUSHES, NUMPENS
+    case 24: return static_cast<u64>(-1);  // NUMCOLORS
+    case 28: return 0x1FF;   // CURVECAPS
+    case 30: return 0xFE;    // LINECAPS
+    case 32: return 0xFF;    // POLYGONALCAPS
+    case 34: return 0x7807;  // TEXTCAPS
+    case 36: return 1;       // CLIPCAPS
+    case 40: case 42: return 36;  // ASPECTX, ASPECTY
+    case 44: return 51;      // ASPECTXY
+    case 121: return 2;      // COLORMGMTCAPS
+    case 88: return system_dpi();   // LOGPIXELSX
+    case 90: return system_dpi();   // LOGPIXELSY
+    case 104: return 0;   // SIZEPALETTE
+    case 108: return 24;  // COLORRES
+    case 116: return i32(refresh_rate());  // VREFRESH
+    case 117: return static_cast<u64>(screen()->height);  // DESKTOPVERTRES
+    case 118: return static_cast<u64>(screen()->width);   // DESKTOPHORZRES
+    case 38: return 0x7E99;  // RASTERCAPS
+    }
+    return 0;
+}
+
 u64 window_dc(Window* w, bool whole, const Rect* clip, u32 dcx) {
     auto d = new_dc(nullptr, false);
     d->hwnd = w->hwnd;
@@ -242,6 +284,64 @@ NTSYS(NtGdiCreateCompatibleDC) {
     return d->handle;
 }
 
+// NtGdiCreateMetafileDC(hdc): what CreateEnhMetaFile draws on. gdi32 writes down the calls, by the kind of handle, and passes on
+// those that draw, to hear from NtGdiGetBoundsRect where that was. Nobody sees or reads the pixels: one line stands for all.
+static constexpr i32 kFar = 0x20000;  // as far as it goes from 0, in each direction
+NTSYS(NtGdiCreateMetafileDC) {
+    auto like = gdi_get_as<Dc>(c.arg(0), GDI_DC);
+    if (c.arg(0) && !like) return 0;
+    auto b = std::make_shared<Bitmap>();
+    b->width = b->height = 2 * kFar;
+    b->pixels = Pixels(size_t(b->width));
+    b->flat = true;
+    auto d = std::make_shared<Dc>();
+    d->kind = 0x21;
+    d->records = true;
+    d->surface = std::move(b);
+    d->base_x = d->base_y = kFar;
+    d->user = new_dc_attr();
+    d->font = stock_object(13);
+    update_matrix(*d);
+    if (!gdi_insert(d)) return 0;
+    if (like) set_layout(*d, like->dir);
+    return d->handle;
+}
+
+// How many device units one of the program's is, across or down: what drawing does not apply (see set_origin).
+static double scale_of(const Dc& d, int down) {
+    const double window = gp<i32>(d.user + dca::szlWindowExt)[down], view = gp<i32>(d.user + dca::szlViewportExt)[down];
+    const double world = d.world[down ? 3 : 0], s = window ? world * view / window : world;
+    return s ? s : 1;
+}
+
+// NtGdiConvertMetafileRect(hdc, RECT*): a rectangle as a metafile has it, in order and with its last line and column in it.
+// 0 is an error, 1 an empty one, 2 is right.
+NTSYS(NtGdiConvertMetafileRect) {
+    auto d = dc_get(c.arg(0));
+    if (!d || !c.arg(1)) return 0;
+    i32* r = gp<i32>(c.arg(1));
+    for (int down = 0; down < 2; ++down) {
+        const double s = scale_of(*d, down);
+        i64 from = std::llround(r[down] * s), to = std::llround(r[down + 2] * s);
+        if (from == to) return 1;
+        if (from > to) std::swap(from, to);
+        r[down] = static_cast<i32>(std::llround(double(from) / s));
+        r[down + 2] = static_cast<i32>(std::llround(double(to - 1) / s));
+    }
+    return 2;
+}
+
+// NtGdiCreateClientObj(kind) and NtGdiDeleteClientObj(h): a handle for what gdi32 keeps itself, a metafile (0x460000) or the DC of
+// an old one (0x660000).
+NTSYS(NtGdiCreateClientObj) {
+    const u32 kind = c.arg32(0) >> 16 & 0x7F;
+    if ((kind & 0x1F) != GDI_CLIENT) return 0;
+    auto o = std::make_shared<GdiObject>(GDI_CLIENT);
+    o->kind = static_cast<u8>(kind);
+    return gdi_insert(o);
+}
+NTSYS(NtGdiDeleteClientObj) { return gdi_get_as<GdiObject>(c.arg(0), GDI_CLIENT) ? gdi_delete(c.arg(0)) : 0; }
+
 // NtGdiDeleteObjectApp handles DCs too; NtGdiGetDCObject(hdc, type) -> the selected object
 NTSYS(NtGdiGetDCObject) {
     auto d = gdi_get_as<Dc>(c.arg(0), GDI_DC);
@@ -305,6 +405,8 @@ NTSYS(NtGdiSaveDC) {
     v.attr.assign(gp<u8>(d->user), gp<u8>(d->user) + dca::Size);
     v.region = d->region;
     v.has_region = d->has_region;
+    v.within = d->within;
+    v.has_within = d->has_within;
     v.bitmap = d->bitmap;
     v.font = d->font;
     std::memcpy(v.world, d->world, sizeof v.world);
@@ -325,6 +427,8 @@ NTSYS(NtGdiRestoreDC) {
     std::memcpy(gp<void>(d->user), v.attr.data(), v.attr.size());
     d->region = std::move(v.region);
     d->has_region = v.has_region;
+    d->within = std::move(v.within);
+    d->has_within = v.has_within;
     d->font = v.font;
     std::memcpy(d->world, v.world, sizeof v.world);
     d->dir = v.dir;
@@ -424,45 +528,21 @@ NTSYS(NtGdiSetBrushOrg) {
 }
 
 // NtGdiGetDeviceCaps(hdc, index)
-NTSYS(NtGdiGetDeviceCaps) {
-    if (has_palette()) {  // DirectDraw sets one only where there is one
-        switch (c.arg32(1)) {
-        case 12: return 8;
-        case 38: return 0x7E99 | 0x100;  // RC_PALETTE
-        case 104: return 256;
-        case 106: return 20;  // NUMRESERVED
-        case 108: return 18;
-        }
-    }
-    switch (c.arg32(1)) {
-    case 0: return 0x4000;  // DRIVERVERSION
-    case 2: return 1;     // TECHNOLOGY: DT_RASDISPLAY
-    case 4: return 340;   // HORZSIZE mm
-    case 6: return 190;   // VERTSIZE
-    case 8: return static_cast<u64>(screen()->width);   // HORZRES
-    case 10: return static_cast<u64>(screen()->height); // VERTRES
-    case 12: return 32;   // BITSPIXEL
-    case 14: return 1;    // PLANES
-    case 16: case 18: return static_cast<u64>(-1);  // NUMBRUSHES, NUMPENS
-    case 24: return static_cast<u64>(-1);  // NUMCOLORS
-    case 28: return 0x1FF;   // CURVECAPS
-    case 30: return 0xFE;    // LINECAPS
-    case 32: return 0xFF;    // POLYGONALCAPS
-    case 34: return 0x7807;  // TEXTCAPS
-    case 36: return 1;       // CLIPCAPS
-    case 40: case 42: return 36;  // ASPECTX, ASPECTY
-    case 44: return 51;      // ASPECTXY
-    case 121: return 2;      // COLORMGMTCAPS
-    case 88: return system_dpi();   // LOGPIXELSX
-    case 90: return system_dpi();   // LOGPIXELSY
-    case 104: return 0;   // SIZEPALETTE
-    case 108: return 24;  // COLORRES
-    case 116: return i32(refresh_rate());  // VREFRESH
-    case 117: return static_cast<u64>(screen()->height);  // DESKTOPVERTRES
-    case 118: return static_cast<u64>(screen()->width);   // DESKTOPHORZRES
-    case 38: return 0x7E99;  // RASTERCAPS
-    }
-    return 0;
+NTSYS(NtGdiGetDeviceCaps) { return device_cap(c.arg32(1)); }
+
+// NtGdiGetDeviceCapsAll(hdc, DEVCAPS*): all at once, which gdi32 asks for and keeps for the DC of a metafile.
+NTSYS(NtGdiGetDeviceCapsAll) {
+    if (!gdi_get_as<Dc>(c.arg(0), GDI_DC) || !c.arg(1)) return 0;
+    u32 all[0x90 / 4] = {};
+    const auto put = [&](u32 at, u32 index) { all[at / 4] = static_cast<u32>(device_cap(index)); };
+    for (const auto& [at, index] : {std::pair<u32, u32>{0x00, 0}, {0x04, 2}, {0x08, 4}, {0x0C, 6}, {0x18, 8}, {0x1C, 10}, {0x20, 12}, {0x24, 14}, {0x28, 18}, {0x2C, 22},
+                                    {0x30, 24}, {0x34, 38}, {0x38, 40}, {0x3C, 42}, {0x40, 44}, {0x44, 88}, {0x48, 90}, {0x4C, 104}, {0x50, 108}, {0x54, 110},
+                                    {0x58, 111}, {0x5C, 112}, {0x60, 113}, {0x64, 34}, {0x68, 116}, {0x6C, 118}, {0x70, 117}, {0x74, 119}, {0x88, 120}, {0x8C, 121}})
+        put(at, index);
+    all[0x10 / 4] = all[0x08 / 4] * 1000;  // the same in micrometres
+    all[0x14 / 4] = all[0x0C / 4] * 1000;
+    std::memcpy(gp<void>(c.arg(1)), all, sizeof all);
+    return 1;
 }
 
 // NtUserBeginPaint(hwnd, PAINTSTRUCT*) -> hdc
@@ -509,6 +589,70 @@ NTSYS(NtUserEndPaint) {
 }
 
 NTSYS(NtGdiGetDCDpiScaleValue) { return 1; }
+
+// NtGdiGetAndSetDCDword(hdc, index, value, *before): 7 what SetMapperFlags sets, 8 the map mode, 9 the direction of arcs.
+NTSYS(NtGdiGetAndSetDCDword) {
+    auto d = gdi_get_as<Dc>(c.arg(0), GDI_DC);
+    const u32 index = c.arg32(1), value = c.arg32(2);
+    if (!d || index >= std::size(d->kept)) return 0;
+    u32 before = d->kept[index];
+    if (index == 9 && value != 1 && value != 2) return 0;
+    if (index == 8) {
+        before = *gp<u32>(d->user + dca::iMapMode);
+        if (value < 1 || value > 8) return 0;
+        *gp<u32>(d->user + dca::iMapMode) = value;
+        i32 *window = gp<i32>(d->user + dca::szlWindowExt), *view = gp<i32>(d->user + dca::szlViewportExt);
+        if (value == 1) {
+            window[0] = d->mirrored() ? -1 : 1;
+            window[1] = view[0] = view[1] = 1;
+        } else if (value < 8) {  // so many units on a device of this size; up is more
+            static constexpr double kUnits[] = {10, 100, 100 / 25.4, 1000 / 25.4, 1440 / 25.4, 10};
+            for (int k = 0; k < 2; ++k) {
+                const i32 mm = d->size[k] ? d->size[k] : static_cast<i32>(device_cap(k ? 6 : 4)), n = d->pixels[k] ? d->pixels[k] : static_cast<i32>(device_cap(k ? 10 : 8));
+                window[k] = static_cast<i32>(std::lround(mm * kUnits[value - 2]));
+                view[k] = k ? -n : n;
+            }
+            if (d->mirrored()) window[0] = -window[0];
+        }
+        *gp<u32>(d->user + dca::flXform) |= 0xE000u;
+        update_matrix(*d);
+    }
+    d->kept[index] = value;
+    if (c.arg(3)) *gp<u32>(c.arg(3)) = before;
+    return 1;
+}
+
+// NtGdiSetMiterLimit(hdc, float's bits, *before)
+NTSYS(NtGdiSetMiterLimit) {
+    auto d = gdi_get_as<Dc>(c.arg(0), GDI_DC);
+    if (!d) return 0;
+    if (c.arg(2)) *gp<u32>(c.arg(2)) = d->miter;
+    d->miter = c.arg32(1);
+    return 1;
+}
+
+// NtGdiSetVirtualResolution(hdc, pixels across, down, millimetres across, down): for the map modes that count in lengths. gdi32 sets
+// that of the device a metafile was made for. All 0 is the device's own.
+NTSYS(NtGdiSetVirtualResolution) {
+    auto d = gdi_get_as<Dc>(c.arg(0), GDI_DC);
+    i32 v[4];
+    int set = 0;
+    for (u32 k = 0; k < 4; ++k) set += (v[k] = static_cast<i32>(c.arg32(1 + k))) != 0;
+    if (!d || (set && set != 4)) return 0;
+    std::copy_n(v, 2, d->pixels);
+    std::copy_n(v + 2, 2, d->size);
+    return 1;
+}
+
+// NtGdiSetSizeDevice(hdc, micrometres across, down): the same more exactly, after NtGdiSetVirtualResolution.
+NTSYS(NtGdiSetSizeDevice) {
+    auto d = gdi_get_as<Dc>(c.arg(0), GDI_DC);
+    const i32 across = static_cast<i32>(c.arg32(1)), down = static_cast<i32>(c.arg32(2));
+    if (!d || across <= 0 || down <= 0) return 0;
+    d->size[0] = std::max(1, (across + 500) / 1000);
+    d->size[1] = std::max(1, (down + 500) / 1000);
+    return 1;
+}
 
 // NtGdiGetDCDword(hdc, index, *result): 7 = whether it is a memory DC, which GetObjectType tells programs; the rest zero here.
 // GDI+ draws as far as the bitmap goes in a memory DC, and no further than the screen's size in any other.
@@ -567,7 +711,20 @@ NTSYS(NtGdiGetBoundsRect) {
     auto d = dc_get(c.arg(0));
     if (!d) return 0;
     bool set = !d->bounds.empty();
-    if (c.arg(1)) *gp<Rect>(c.arg(1)) = set ? from_surface(*d, d->bounds) : Rect{};
+    if (c.arg(1) && set && (c.arg32(2) & 0x8000)) {  // gdi32's own question for a metafile: in the device's units
+        const Rect r = from_surface(*d, d->bounds);
+        const i32* view = gp<i32>(d->user + dca::ptlViewportOrg);
+        const i32* window = gp<i32>(d->user + dca::ptlWindowOrg);
+        const auto there = [&](i32 v, int down) {
+            return static_cast<i32>(std::lround((v + d->world[down ? 5 : 4] - window[down]) * scale_of(*d, down) + view[down]));
+        };
+        Rect at{there(r.left, 0), there(r.top, 1), there(r.right, 0), there(r.bottom, 1)};
+        if (at.left > at.right) std::swap(at.left, at.right);
+        if (at.top > at.bottom) std::swap(at.top, at.bottom);
+        *gp<Rect>(c.arg(1)) = at;
+    } else if (c.arg(1)) {
+        *gp<Rect>(c.arg(1)) = set ? from_surface(*d, d->bounds) : Rect{};
+    }
     if (c.arg32(2) & 1) d->bounds = {};
     return set ? 3 : 1;
 }

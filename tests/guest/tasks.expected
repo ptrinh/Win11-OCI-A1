@@ -3,4 +3,5 @@ SUCCESS: The scheduled task "PntTask" has successfully been created.
 SUCCESS: The scheduled task "PntTask" was successfully deleted.
 ERROR: The system cannot find the path specified.
         STATE              : 4  RUNNING 
+it ran
 [exit 0]

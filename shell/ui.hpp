@@ -28,6 +28,11 @@ const wchar_t *word(Word w);
 HWND popup(const wchar_t *cls, WNDPROC proc, DWORD more_ex = 0);
 RECT work_area();
 
+// Start and the notification panel rise from the taskbar on the same curve.
+constexpr ULONGLONG kSlideTime = 100;
+constexpr UINT kSlideTick = 15;
+void slide_panel(const Canvas &panel, HWND window, int x, int bottom, ULONGLONG opened);
+
 // Opens a file, a folder or a program, without waiting for it.
 void open(const wchar_t *file, const wchar_t *args = nullptr);
 void run_dialog(HWND owner);

@@ -11,6 +11,10 @@ namespace pn::win32k {
 // and 32-bit BGRX rows, top down.
 int frame_memory();
 constexpr u64 kFrameHeader = 4096;
+struct FrameHeader {
+    u32 magic, width, height, stride;
+    std::atomic<u64> frames;
+};
 constexpr i32 kScreenMost = 3840;  // pixels each way; what is not used takes no memory
 constexpr u64 kFrameSize = kFrameHeader + u64(kScreenMost) * kScreenMost * 4;
 

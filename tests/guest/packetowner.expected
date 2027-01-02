@@ -1,0 +1,5 @@
+WriteFile: 0 failed, 0 written over
+ReadFile: 0 failed, 0 written over
+WSASend: 0 failed, 0 written over
+WriteFile to a pipe: 0 failed, 0 written over
+[exit 0]

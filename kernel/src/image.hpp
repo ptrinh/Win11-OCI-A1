@@ -45,6 +45,7 @@ struct ImageInfo {
     // "Prefer 32-bit", which Visual Studio sets for new programs with the .NET Framework: a program is started as a 32-bit one,
     // while its code can be loaded into any process.
     bool prefers_x86 = false;
+    bool il_alone = false;  // .NET code and nothing else, for whichever process: nothing in it depends on where it is
     bool x86() const { return machine == 0x14C && (!il_only || prefers_x86); }
     // A file with two views, x64 as it is on disk and ARM64 with these changes made (ARM64X).
     struct Change {

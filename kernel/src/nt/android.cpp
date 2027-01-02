@@ -2,15 +2,30 @@
 #include "disc.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <string>
 
+#include "../../../driver/common/status.hpp"
 #include "../fs.hpp"
 #include "../log.hpp"
 #include "../win32k/host.hpp"
+#include "../win32k/window.hpp"
 
 namespace pn {
 
-NTSTATUS android_ioctl(u32 code, u64 in, u32 in_len) {
+NTSTATUS android_ioctl(u32 code, u64 in, u32 in_len, u64 out, u32 out_len, u64& info) {
+    info = 0;
+    if (code == phone_status::kIoctlQuery) {
+        if (!out || out_len < sizeof(phone_status::Info)) return st::BUFFER_TOO_SMALL;
+        phone_status::Info copy{};
+        {
+            win32k::UserGuard g;
+            copy = win32k::display().phone;
+        }
+        std::memcpy(gp<void>(out), &copy, sizeof copy);
+        info = sizeof copy;
+        return st::SUCCESS;
+    }
     if (code != 0x222000) return st::INVALID_DEVICE_REQUEST;
     const std::u16string text(gp<char16_t>(in), in_len / 2);
     const size_t tab = text.find(u'\t');
@@ -18,6 +33,19 @@ NTSTATUS android_ioctl(u32 code, u64 in, u32 in_len) {
     const std::u16string verb = text.substr(0, tab);
     std::string what = narrow(text.substr(tab + 1));
     if (verb == u"menu") return win32k::tell_display("menu ") ? st::SUCCESS : 0xC00000A3 /* STATUS_DEVICE_NOT_READY */;
+    if (verb == u"external" || verb == u"mouse" || verb == u"keyboard" || verb == u"awake" || verb == u"status") {
+        return win32k::tell_display(narrow(verb) + " ") ? st::SUCCESS : 0xC00000A3 /* STATUS_DEVICE_NOT_READY */;
+    }
+    if (verb == u"settings") {
+        if (what != "internet" && what != "bluetooth" && what != "nfc" && what != "battery_saver" && what != "sound")
+            return st::INVALID_PARAMETER;
+        return win32k::tell_display("settings " + what) ? st::SUCCESS : 0xC00000A3 /* STATUS_DEVICE_NOT_READY */;
+    }
+    if (verb == u"brightness") {
+        if (what.empty() || what.size() > 3 || !std::all_of(what.begin(), what.end(), [](char c) { return c >= '0' && c <= '9'; }))
+            return st::INVALID_PARAMETER;
+        return win32k::tell_display("brightness " + what) ? st::SUCCESS : 0xC00000A3 /* STATUS_DEVICE_NOT_READY */;
+    }
     if (verb == u"taskbar") {  // where its button for the app's menu is, a number
         if (what.empty() || what.size() > 4 || !std::all_of(what.begin(), what.end(), [](char c) { return c >= '0' && c <= '9'; })) return st::INVALID_PARAMETER;
         return win32k::tell_display("taskbar " + what) ? st::SUCCESS : 0xC00000A3 /* STATUS_DEVICE_NOT_READY */;

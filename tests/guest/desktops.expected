@@ -1,0 +1,6 @@
+a new desktop: the windows are gone yes, back yes, minimized yes, maximized yes
+one that asks for the front: seen yes, in front yes
+the desktop is closed: all are seen yes
+one hangs: the others are gone yes, the taskbar answers yes, back yes, it goes on and is gone yes, back yes
+the taskbar has ended: gone yes, and after its start: seen yes, minimized yes, maximized yes
+[exit 0]

@@ -42,9 +42,11 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /** The Windows desktop, and before there is one, its setup. */
 public final class MainActivity extends PanelActivity {
@@ -642,11 +644,11 @@ public final class MainActivity extends PanelActivity {
 
     private void bring(List<Uri> files, boolean open) {
         Link to = session.link();
-        boolean driveD = session.kernel.hasDriveD();
+        Map<String, File> drives = session.kernel.drives();
         new Thread(() -> {
             try {
                 String last = null;
-                for (Uri f : files) last = WindowsFiles.bring(this, f, driveD);
+                for (Uri f : files) last = WindowsFiles.bring(this, f, drives);
                 to.start("pntshell.exe\t" + (open ? "run" : "show") + "\t" + last);
             } catch (IOException e) {
                 main.post(() -> Toast.makeText(this, e.getMessage(), Toast.LENGTH_LONG).show());
@@ -748,7 +750,7 @@ public final class MainActivity extends PanelActivity {
 
     /** The shape of the desktop: an index into SHAPES, of which the first is the screen's own. */
     private int shape() {
-        int i = displayValue(PREF_SHAPE, 0);
+        int i = pictureValue(PREF_SHAPE, 0);
         return i > 0 && i < SHAPES.length ? i : 0;
     }
 
@@ -804,9 +806,10 @@ public final class MainActivity extends PanelActivity {
     }
 
     private void showDisplaySettings() {
-        // A sensor turn while the dialog is open must not overwrite the other orientation.
-        String profile = displayProfile();
-        String orientation = getString(portrait() ? R.string.display_upright : R.string.display_landscape);
+        // A sensor turn, or a display that is connected, while the dialog is open must not overwrite the other profile.
+        String profile = displayProfile(), picture = pictureProfile();
+        String orientation = isExternalOutputActive() ? session.external().displayName()
+                : getString(portrait() ? R.string.display_upright : R.string.display_landscape);
         int[] heightChoice = {typingHeight()};
         final int[] chosen = {savedDisplayScale()};
         final int autoDpi = autoDpi();
@@ -1180,13 +1183,13 @@ public final class MainActivity extends PanelActivity {
                     int mode = modes[themes.getCheckedRadioButtonId() - 1];
                     getSharedPreferences("app", MODE_PRIVATE).edit()
                             .putInt(PREF_DISPLAY_SCALE, chosen[0])
-                            .putInt(profile + PREF_RES_SCALE, resChosen[0])
-                            .putInt(profile + PREF_RES_W, cw)
-                            .putInt(profile + PREF_RES_H, ch)
+                            .putInt(picture + PREF_RES_SCALE, resChosen[0])
+                            .putInt(picture + PREF_RES_W, cw)
+                            .putInt(picture + PREF_RES_H, ch)
                             .putBoolean(PREF_SMOOTH_ZOOM, smooth)
                             .putBoolean("display_stretch", stretchBox.isChecked())
                             .putInt(PREF_THEME, mode)
-                            .putInt(profile + PREF_SHAPE, shapes.getCheckedRadioButtonId() - 1)
+                            .putInt(picture + PREF_SHAPE, shapes.getCheckedRadioButtonId() - 1)
                             .putBoolean(PREF_ZOOM, zoomBox.isChecked())
                             .putBoolean(PREF_THREE_FINGER_MENU, threeFingerMenuBox.isChecked())
                             .putBoolean(PREF_FINGER_DRAWS, fingerDrawsBox.isChecked())

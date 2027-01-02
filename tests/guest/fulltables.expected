@@ -1,0 +1,7 @@
+menus: nearly 10000, error 1158
+a cursor: 0
+a window: 0, error 1158
+another program: has a menu
+after giving them back, a window: 1
+programs at once: 70 started, 70 were told
+[exit 0]

@@ -591,8 +591,9 @@ NTSYS(NtQueryInformationThread) {
 }
 
 void impersonate_as(Thread& th, std::shared_ptr<Object> token) {
-    // Some look at TEB.IsImpersonating instead of asking for the token.
-    if (std::lock_guard lk(wait_mutex()); th.teb && AddressSpace::get().readable(th.teb, 0x17A0)) {
+    // Some look at TEB.IsImpersonating instead of asking for the token. A thread of another process has its TEB there: at the same
+    // address here is one of ours, and Chromium gives a token to each child it starts.
+    if (std::lock_guard lk(wait_mutex()); !th.remote && th.teb && AddressSpace::get().readable(th.teb, 0x17A0)) {
         *gp<u32>(th.teb + 0x179C) = token != nullptr;
         if (g_wow) *gp<u32>(th.teb + kWowTeb + 0xF9C) = token != nullptr;
     }
@@ -739,7 +740,7 @@ NTSYS(NtGetContextThread) {
         if (!nt_success(a.status)) return a.status;
         if (a.data.size() < sizeof(Context)) return st::UNSUCCESSFUL;
         std::memcpy(out, a.data.data(), sizeof(Context));
-        out->ContextFlags = flags;
+        out->ContextFlags = context_flags(flags, out->ContextFlags);
         return st::SUCCESS;
     }
     auto* out = gp<Context>(c.arg(1));
@@ -748,11 +749,12 @@ NTSYS(NtGetContextThread) {
     if (th.get() != c.th) {
         s = thread_context(*th, cur);
         if (!nt_success(s)) return s;
-        cur.ContextFlags = flags;
+        cur.ContextFlags = context_flags(flags, cur.ContextFlags);
         std::memcpy(out, &cur, sizeof(cur));
         return st::SUCCESS;
     }
     write_context(c.uc, c.arg(1), flags, st::SUCCESS);  // what the caller sees after the call returns
+    out->ContextFlags = context_flags(flags, CONTEXT_SERVICE_ACTIVE);
     return st::SUCCESS;
 }
 
@@ -1034,7 +1036,7 @@ static NTSTATUS queue_apc(Call& c, u64 h, u64 routine, u64 a1, u64 a2, u64 a3) {
     if (!th) return s;
     std::lock_guard lk(wait_mutex());
     th->apcs.push_back(Apc{routine, a1, a2, a3});
-    wake_waiters();
+    wake_thread(*th);
     return st::SUCCESS;
 }
 
@@ -1066,7 +1068,7 @@ NTSYS(NtAlertThread) {
     if (!th) return s;
     std::lock_guard lk(wait_mutex());
     th->alerted = true;
-    wake_waiters();
+    wake_thread(*th);
     return st::SUCCESS;
 }
 

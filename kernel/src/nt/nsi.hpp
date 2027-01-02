@@ -11,8 +11,8 @@
 namespace pn {
 
 // The phone has another network, or a VPN has come or gone. `network` is Android's number for
-// it. The first call only looks.
-void network_changed(u64 network);
+// it, `gateway` the IPv4 address of its way out, or 0. The first call only looks.
+void network_changed(u64 network, u32 gateway);
 u32 networks_seen();  // counts the changes; the requests of this program are tried again at each (retry_io)
 
 NTSTATUS nsi_ioctl(u32 code, u64 in, u32 in_len, u64 out, u32 out_len, u64& info);

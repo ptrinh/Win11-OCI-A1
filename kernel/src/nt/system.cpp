@@ -576,7 +576,27 @@ static NTSTATUS system_info(u32 cls, u64 buf, u32 len, u32* ret) {
     return st::INVALID_INFO_CLASS;
 }
 
-NTSYS(NtQuerySystemInformation) { return system_info(c.arg32(0), c.arg(1), c.arg32(2), out_ptr<u32>(c.arg(3))); }
+// SystemManufacturingInformation describes the manufacturing profile, which PocketNT does not have.
+// It is not a report of device security, code integrity policy or the independent write constraints.
+static NTSTATUS manufacturing_info(u64 buf, u32 len, u64 ret) {
+    struct Reply { u32 options, padding; UnicodeString profile; };
+    static_assert(sizeof(Reply) == 24 && offsetof(Reply, profile) == 8);
+    constexpr u32 need = sizeof(Reply);
+    auto& vm = AddressSpace::get();
+    // The native 64-bit call probes the entire declared buffer, even if it is too short, with
+    // ULONG alignment. The optional ReturnLength is allowed to be unaligned or to alias the reply.
+    if (len && (buf & 3)) return st::DATATYPE_MISALIGNMENT;
+    if ((len && !vm.writable(buf, len)) || (ret && !vm.writable(ret, sizeof(need))))
+        return st::ACCESS_VIOLATION;
+    if (len >= need) std::memset(gp<void>(buf), 0, need);  // no flags or profile name
+    if (ret) std::memcpy(gp<void>(ret), &need, sizeof(need));
+    return len < need ? st::INFO_LENGTH_MISMATCH : st::SUCCESS;
+}
+
+NTSYS(NtQuerySystemInformation) {
+    if (c.arg32(0) == 0x9D) return manufacturing_info(c.arg(1), c.arg32(2), c.arg(3));
+    return system_info(c.arg32(0), c.arg(1), c.arg32(2), out_ptr<u32>(c.arg(3)));
+}
 
 NTSYS(NtQuerySystemInformationEx) {
     u32 cls = c.arg32(0);

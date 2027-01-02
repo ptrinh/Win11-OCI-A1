@@ -52,6 +52,21 @@ downloads and installs Windows with Microsoft Edge.
 
 If something goes wrong, attach `~/.local/state/pocketnt/kernel.log` to your [report](https://github.com/everettjf/PocketNT/issues/new/choose).
 
+### On a server, without a screen
+
+`pocketnt-desktop` needs X11 or Wayland. On a computer that has neither, such as a virtual machine in a data centre, it runs in a virtual X
+server that is a VNC server, such as TigerVNC's `Xvnc`:
+
+```bash
+Xvnc :1 -geometry 1280x800 -depth 24 -localhost -SecurityTypes None &
+DISPLAY=:1 SDL_VIDEODRIVER=x11 SDL_AUDIODRIVER=dummy POCKETNT_GPU=0 ./pocketnt-desktop
+```
+
+The window is smaller than that screen. A window manager that maximizes it, such as `openbox`, has it fill the screen.
+
+The port is only as safe as you make it: nothing is encrypted, and here nobody is asked for a password. Leave it on `127.0.0.1` and reach it
+through SSH (`ssh -L 5901:127.0.0.1:5901 server`).
+
 ## The command
 
 ```bash
@@ -73,6 +88,23 @@ It says what the computer lacks, asks whether you accept Microsoft's terms, down
 | `--root DIR` | puts Windows somewhere else; `pocketnt --root DIR` or the variable `POCKETNT_ROOT` says so later |
 
 To remove everything, delete the directory. Only the desktop writes elsewhere: its log, and the entry of `--menu`.
+
+### .NET Framework 3.5
+
+Windows comes with .NET Framework 4.8. A program made for 2.0, 3.0 or 3.5 needs those, which on a computer *Windows Features* turns on. Here
+
+```bash
+./dotnet35.sh
+```
+
+does. It asks whether you accept Microsoft's terms for it, downloads Microsoft's own package
+(*.NET Framework 3.5 Service Pack 1*, 231 MB), checks it and has Windows unpack it to where it belongs: about 180 MB on a computer with an ARM64
+processor, about 300 MB with an x64 one. `--accept-license` does not ask, `--file FILE` takes a `dotnetfx35.exe` that you have already, and
+`--root DIR` names another Windows.
+
+There is no .NET Framework 3.5 for ARM64, on Windows neither: on such a computer these are the files for x86 programs. A program that says
+it is for any processor starts as an ARM64 one there and does not find them yet. The files are those of the package of 2008, not those
+Windows Update would bring today: do not give such a program files you do not trust.
 
 ### Run
 

@@ -252,6 +252,11 @@ GDI. It lives in `kernel/src/win32k`.
   that died. When the session ends it asks every program first (`WM_QUERYENDSESSION`), and waits
   for answers but not for programs that hang. The display goes to the app through shared memory,
   or to a BMP file. A comment in the file describes what app and host say to each other.
+  On the desktop the host keeps a bounded set of pictures of captioned windows. It moves and scales
+  them on open, close, minimize, maximize and restore without sending intermediate sizes to programs.
+  The taskbar publishes the centre of each icon in screen pixels in the PocketNT.TaskbarIcon property.
+  A window that asks for none (DWMWA_TRANSITIONS_FORCEDISABLED) appears at once.
+  Set POCKETNT_TRACE_MOTION=1 to log each transition's HWND, kind, elapsed milliseconds and four edges.
 - **Views** (`view.cpp`). The desktop can change its size at any time. A program's main window can leave it
   for a view: a screen of its own, which the window fills and where its menus and dialogs open. The app shows each
   view as an Android window.
@@ -313,6 +318,9 @@ program that the session's host starts when there is something to hear, mixes th
 stream and fills the rings of those that record. A program's event for a stream is set as its buffers run
 down, so nothing goes through system calls while it plays.
 
+Each device has its own sessions, and who asks to hear of one is told of its volume and when it starts or stops; the sessions of other processes are not seen.
+Windows' canceller of echoes (`mfwmaaec.dll`, the one that records by itself) works on top of this.
+
 ## Graphics
 
 Direct3D, DXGI, Direct2D, DirectWrite and DirectComposition are Microsoft's DLLs. What they
@@ -337,7 +345,13 @@ program → d3d11.dll → pntd3d.dll ──ring and arenas──► pntgpu → V
 
   The driver speaks the interface of WDDM 2.0, which gives programs fences: one device signals what it
   has drawn, and another, or the program, waits for it. New programs, browsers above all, pass textures
-  from device to device that way (`dxgk_share.cpp`). It works inside one program, not between two.
+  from device to device that way (`dxgk_share.cpp`).
+
+  Between two programs, such as a browser's processes, a texture with one picture (one level, one layer) goes through its NT handle.
+  Each process has an image of its own, and shared memory (`gpu::Exchange`) has the pixels and the keyed mutex. When a program
+  flushes, the driver copies out what was drawn; before the other one uses its image, the driver copies in what is new. That costs two copies
+  for each picture, but works with every Vulkan driver, as few on phones take memory that is not theirs. WARP's textures, fences
+  alone and the older kind of shared number stay inside one program.
 
 **Direct3D 12** runs on WARP with display driver model 2: programs submit command lists to queues, wait
 for fences in shared memory, and use the GPU's addresses, which for WARP are those of the process
@@ -384,6 +398,12 @@ clips, and expressions that move one thing by another. What a program scrolls is
 tells it where that is. `pntui.dll` (`driver/ui`) does so instead: programs get it for this one class, and it passes all else on to Windows' own.
 Shadows, effects and animations by key frames are not drawn.
 
+**Recording a window or the screen** (`Windows.Graphics.Capture`) is the window manager's work too, with a service that says who may.
+`pntcapture.dll` (`driver/capture`) has these classes instead. A thread for each session asks the device `\Device\PntCapture` (`nt/capture.cpp`) for the picture, and is answered when
+something has changed: the screen as the host composed it, or a window out of its own surface, whatever covers it. It compares that with the last one, draws the pointer
+and makes a texture on the program's device, at most 60 times a second. There is no yellow border. The picker
+(`GraphicsCapturePicker`) is not there and says so with an error.
+
 Known limits:
 
 - There is no Direct3D 12 on the GPU, and none of 9: both draw on the processor.
@@ -414,8 +434,9 @@ In the app, `WindowsImage` knows the files on Microsoft's server with their size
 `Setup` has the pages, and gives the checked file to `pntsetup`. A new root takes the old one's place only when it is
 complete, and then the user's folders move over (`Kernel.replaceRoot`).
 
-**Files.** With Android's permission the phone's storage is drive D:. Files that other apps open or share go to
-`Downloads` in Windows, unless they are on D: already. *Open in Android* and *Share with Android* in Explorer's menu
+**Files.** With Android's permission the phone's storage is drive D:, and SD cards and USB drives that Android has mounted are drives from F: on
+(`Cards`). The session is given the cards it has seen before, too; a drive is in the list while its folder is there (`present`, `nt/disc.hpp`).
+Files that other apps open or share go to `Downloads` in Windows, unless they are on one of these drives already. *Open in Android* and *Share with Android* in Explorer's menu
 hand a file to Android.
 
 **Discs.** Opening an `.iso` starts `pntshell.exe mount`, which has the kernel mount it (`nt/disc.cpp`). The readers for UDF and ISO 9660 with

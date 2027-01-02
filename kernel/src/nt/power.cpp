@@ -144,7 +144,7 @@ struct PowerSetting {
 constexpr PowerSetting kSettings[] = {
     {{0x5D3E9A59, 0x4B00E9D5, 0x34FFBDA6, 0x486551FF}, [](u32 b) { return u32((b & 0x300) == 0x100); }},  // the source: 0 the mains, 1 the battery
     {{0xA7AD8041, 0x4CAEB45A, 0xCBEEA387, 0xE1A968B4}, [](u32 b) { return b & 0x100 ? b & 255 : 100; }},  // what is left in the battery
-    {{0xE00958C0, 0x4ACEC213, 0xCCFE77AC, 0xA5EE2EED}, [](u32) { return 0u; }},  // battery saver
+    {{0xE00958C0, 0x4ACEC213, 0xCCFE77AC, 0xA5EE2EED}, [](u32 b) { return (b >> 12) & 1u; }},  // battery saver
     {{0x6FE69556, 0x47A0704A, 0x8DC2248F, 0x47DA6F93}, [](u32) { return 1u; }},  // the display
     {{0x02731015, 0x45264510, 0xA1E5E699, 0xEA1ABD7E}, [](u32) { return 1u; }},  // the monitor
     {{0x2B84C20E, 0x4DDFAD23, 0xFF05DB93, 0xA5FC7EBD}, [](u32) { return 1u; }},  // the session's display

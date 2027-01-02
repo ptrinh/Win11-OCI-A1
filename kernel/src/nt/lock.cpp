@@ -149,10 +149,11 @@ void release_files() {
 
 bool file_has_section(int fd) { return marked(fd, HasSection); }
 
-bool file_can_be_replaced(const std::string& host_path) {
+bool file_has_image(int fd) { return marked(fd, HasImage); }
+bool file_can_be_replaced(const std::string& host_path, bool posix) {
     int fd = ::open(host_path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0) return true;
-    bool held = marked(fd, HasSection) || marked(fd, Denies + 2);
+    bool held = marked(fd, posix ? HasImage : HasSection) || marked(fd, Denies + 2);
     ::close(fd);
     return !held;
 }

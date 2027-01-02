@@ -1,0 +1,8 @@
+write: began, the same request, called 1 times, error 0, 20 bytes, block 0 and 20
+read: began, the same request, called 1 times, error 0, 6 bytes, block 0 and 6
+  "a file"
+two: 1 1, called 1 and 1 times, 4 and 10 bytes, "file" and "20 letters"
+pipe, at once: began, the same request, called 1 times, error 0, 5 bytes, block 0 and 5
+pipe, later: began, the same request, called 1 times, error 0, 5 bytes, block 0 and 5
+  "later"
+[exit 0]

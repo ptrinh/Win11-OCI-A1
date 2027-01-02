@@ -52,6 +52,14 @@ void find_gateway(std::vector<Interface>& all) {
             if (x.a.sin6_family == AF_INET && reinterpret_cast<sockaddr_in&>(x.a).sin_addr.s_addr == a.sin_addr.s_addr) out = &i;
     if (!out) return;
     out->gateway = true;
+    if (const u32 told = win32k::display().gateway) {  // the app knows it, as Android tells it
+        for (auto& x : out->addresses) {
+            if (x.a.sin6_family != AF_INET) continue;
+            const u32 mask = x.prefix ? htonl(~0u << (32 - x.prefix)) : 0;
+            if (((reinterpret_cast<sockaddr_in&>(x.a).sin_addr.s_addr ^ told) & mask) == 0) out->gateway4 = told;
+        }
+        if (out->gateway4) return;
+    }
     int nl = ::socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_ROUTE);
     if (nl < 0) return;
     struct {
@@ -130,16 +138,20 @@ u8 prefix_of(const sockaddr* mask) {
 
 }  // namespace
 
-// An adapter's hardware address. Android keeps the real ones from apps, but on Windows each network card and modem has one, and
+// A hardware address. Android keeps the real ones from apps, but on Windows each network card and modem has one, and
 // programs tell cards or computers apart by it. So it is made up of the disk's serial number: another for each adapter and each
 // installed Windows, and the same every time. Its first byte says so: 2 is of an address that no manufacturer gave.
-static void hardware_address(Interface& n) {
-    if (n.type != 6 && n.type != 71 && n.type != 243) return;
+static void made_up_address(const std::string& whose, u8 (&to)[6]) {
     static const std::string serial = disk_serial();
     u64 h = 0xCBF29CE484222325ull;  // FNV-1a
-    for (const char c : serial + n.name) h = (h ^ static_cast<u8>(c)) * 0x100000001B3ull;
-    std::memcpy(n.address, &h, sizeof n.address);
-    n.address[0] = static_cast<u8>((n.address[0] & 0xFC) | 2);
+    for (const char c : serial + whose) h = (h ^ static_cast<u8>(c)) * 0x100000001B3ull;
+    std::memcpy(to, &h, sizeof to);
+    to[0] = static_cast<u8>((to[0] & 0xFC) | 2);
+}
+
+static void hardware_address(Interface& n) {
+    if (n.type != 6 && n.type != 71 && n.type != 243) return;
+    made_up_address(n.name, n.address);
     n.address_length = sizeof n.address;
 }
 
@@ -340,6 +352,28 @@ void route_row(const Interface& i, bool v6, const void* prefix, u8 len, const vo
     put<u32>(r.part[3], 4, i.index);
 }
 
+// Who is at an address of the network that an interface is in. Only the gateway is known to be there, as an app may not ask Linux.
+// The Network List Manager asks for the gateway's hardware address and tells networks apart by it. Without one it stays at
+// "Identifying...", and programs that ask it are told that there is no internet (BITS, and with it Office's setup).
+bool neighbour_row(const Interface& i, Row& r) {
+    if (!i.gateway || !i.gateway4 || !i.address_length) return false;
+    std::string& k = r.part[0];
+    put(k, 0, i.luid());
+    put(k, 8, i.luid());
+    put(k, 16, i.gateway4);
+    k.resize(0x18);
+    u8 hardware[6];
+    made_up_address(i.name + std::string(reinterpret_cast<const char*>(&i.gateway4), 4), hardware);
+    put_bytes(r.part[1], 0, hardware, sizeof hardware);
+    r.part[1].resize(0x20);
+    put<u32>(r.part[2], 0, 5);  // NlnsReachable
+    put<u8>(r.part[2], 8, 1);   // a router
+    put<u16>(r.part[2], 10, sizeof hardware);
+    put<u32>(r.part[2], 12, 1);  // the compartment
+    put<u32>(r.part[3], 0, i.index);
+    return true;
+}
+
 enum : u32 { MOD_IPV4 = 0xEB004A00, MOD_IPV6 = 0xEB004A01, MOD_UDP = 0xEB004A02, MOD_TCP = 0xEB004A03, MOD_NDIS = 0xEB004A11 };
 
 // TCP's and UDP's sockets. Of TCP's there are three tables: of all, of the connections, and of those that listen.
@@ -466,7 +500,13 @@ bool table_rows(u32 module, u32 table, std::vector<Row>& rows) {
             }
             return true;
         case 33: return true;  // name servers the network announced: ours come from the registry
-        case 8: case 9: case 11: return true;  // anycast, multicast, neighbours: none to tell of
+        case 8: case 9: return true;  // anycast, multicast: none to tell of
+        case 11: case 20:  // neighbours: those that are known, and one that is looked for now
+            for (auto& i : all) {
+                Row r;
+                if (!v6 && neighbour_row(i, r)) rows.push_back(std::move(r));
+            }
+            return true;
         default: return false;
     }
 }
@@ -571,6 +611,14 @@ NTSTATUS nsi_ioctl(u32 code, u64 in, u32 in_len, u64 out, u32 out_len, u64& info
         rows.push_back(std::move(r));
     } else if (!table_rows(module, table, rows)) {
         PN_INFO("[nsi] %x: module %x table %u not supported", code, module, table);
+        std::string t;  // what is asked for: the action, the key and the sizes of the parts
+        for (u32 i = 0; i < std::min(q.number(0x30), 64u) && q.word(0x28); ++i) {
+            char x[3];
+            std::snprintf(x, sizeof x, "%02x", gp<u8>(q.word(0x28))[i]);
+            t += x;
+        }
+        PN_TRACE("    action %x key %s, parts %x %x %x", q.number(0x24), t.c_str(), q.number(0x40), in_len >= 0x58 ? q.number(0x50) : 0,
+                 in_len >= 0x68 ? q.number(0x60) : 0);
         return st::NOT_SUPPORTED;
     }
     PN_TRACE("    nsi %x: module %x table %u, %zu rows", code, module, table, rows.size());
@@ -652,7 +700,7 @@ constexpr u32 kTold[] = {7, 10, 16};  // IP's interfaces, addresses and routes
 
 }  // namespace
 
-void network_changed(u64 network) {
+void network_changed(u64 network, u32 gateway) {
     using Keys = std::vector<std::string>;
     static std::mutex one;
     static bool looked;
@@ -661,6 +709,7 @@ void network_changed(u64 network) {
     std::lock_guard lk(one);
     const bool first = !looked, other = network != last;
     looked = true, last = network;
+    win32k::display().gateway = gateway;
     Keys now[std::size(kTold)][2];
     bool same = true;
     for (size_t t = 0; t < std::size(kTold); ++t)

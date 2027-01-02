@@ -1,5 +1,69 @@
 # Changelog
 
+## 0.6.5 (not released yet)
+
+- **Virus warnings**: some scanners report the APK since 0.5.2, and a browser may then delete it. PocketNT's drivers and its desktop now say who made them, what they are for
+  and which version they are, as Windows' own files do; most of them said nothing before ([#1423](https://github.com/everettjf/PocketNT/issues/1423)). Whether that is enough is for the scanners to say.
+- **Older games that ran and showed nothing**: figures and texts that a game draws without their background, games in 256 colours, and pictures that they paint on
+  their surfaces. And programs that were translated or changed after they were made find the texts that were put behind a section of their file; some ended at once
+  without a word ([#1431](https://github.com/everettjf/PocketNT/issues/1431)).
+- **A new taskbar**: programs can be pinned, a program's windows become one button when there are many, and pictures of them show above it. Quick Settings have the
+  volume of each program, the brightness and the mouse; the clock opens a calendar; and there are several desktops. No new permission is asked for. By KhanhNguyen9872,
+  [#1307](https://github.com/everettjf/PocketNT/pull/1307) ([#968](https://github.com/everettjf/PocketNT/issues/968), [#1059](https://github.com/everettjf/PocketNT/issues/1059)).
+- **Programs that record or share the screen** in the newer way (`Windows.Graphics.Capture`) get the picture of a window, also while another one covers it, or of the whole screen, with
+  or without the pointer ([#1044](https://github.com/everettjf/PocketNT/issues/1044), [#1205](https://github.com/everettjf/PocketNT/issues/1205)).
+- **Programs for calls** hear when the volume of their session changes and when it starts or stops, the microphone has sessions of its own, its packets say when they were
+  recorded, and the devices and sessions have the names and properties that such programs look at.
+- **As on Windows, compared with a real one**: files that a program still has in memory can be deleted and replaced, which updates of programs do; the colours of pictures
+  with 16 bits; what programs hear when no pipe has the name they look for.
+- **MetaTrader 4 and 5** start again: since 0.6.2 they ended after some seconds, as they took one of our answers for that of a debugger ([#1387](https://github.com/everettjf/PocketNT/issues/1387), [#1382](https://github.com/everettjf/PocketNT/issues/1382)).
+- **Signing in to Microsoft 365** no longer ends with "Something went wrong [4wp0s]": Office shows Microsoft's page for it ([#935](https://github.com/everettjf/PocketNT/issues/935), [#1033](https://github.com/everettjf/PocketNT/issues/1033)).
+  **Editing stays locked** with a personal or family subscription, as Windows' licence service does not run in PocketNT: [what was tried](https://github.com/everettjf/PocketNT/blob/main/docs/programs.md#microsoft-office).
+- **Metafiles**: programs can make them, save them and draw them again, as ArcMap and SiDiary do ([#1437](https://github.com/everettjf/PocketNT/issues/1437), [#1436](https://github.com/everettjf/PocketNT/issues/1436)). In another size than they
+  were made in, they are not drawn right yet.
+- **SD cards and USB drives** that Android has mounted are drives of their own, from F: on, each with a letter that it keeps (Android 11 and later). By The412Banner,
+  [#1448](https://github.com/everettjf/PocketNT/pull/1448) ([#795](https://github.com/everettjf/PocketNT/issues/795), [#1186](https://github.com/everettjf/PocketNT/issues/1186)).
+- **BITS downloads and the firewall's service run**: setups and updates that load with BITS, as Office's and Edge's do, no longer wait for minutes before they try another way,
+  and setups can add their firewall rules. A service now has its own identity, which others ask for.
+- **Networks**: programs see the gateway of the phone's network, and who is there.
+- **Games**: DiRT Showdown lists its resolutions, and a game that shows a picture of another thread while it loads, as Insane 2, hears that it is in front again. By The412Banner,
+  [#1455](https://github.com/everettjf/PocketNT/pull/1455), [#1456](https://github.com/everettjf/PocketNT/pull/1456).
+- **Programs that draw with OpenGL and name no version** get the newest there is. WordCraft and GridCraft ended at their start ([#1444](https://github.com/everettjf/PocketNT/issues/1444)).
+- **OpenGL**: a shader may call a variable like a function or a structure, as Cadmatic eBrowser does. By ibnii, [#1460](https://github.com/everettjf/PocketNT/pull/1460).
+- **Less work while nothing happens**: a program that no longer waits for the mouse to rest used a whole core. By VdanielVPL, [#1459](https://github.com/everettjf/PocketNT/pull/1459).
+- **Nothing ends because a table is full**: more than 64 processes at once ([#1399](https://github.com/everettjf/PocketNT/issues/1399)), and very many windows, menus and pictures ([#1400](https://github.com/everettjf/PocketNT/issues/1400)). Only the one request is refused, as on Windows.
+- **Waiting between processes**: what is signaled goes to who waits for it, and .NET 10 programs no longer hang as they collect their memory. By sinyuryuu, [#1405](https://github.com/everettjf/PocketNT/pull/1405), [#1321](https://github.com/everettjf/PocketNT/pull/1321), [#1322](https://github.com/everettjf/PocketNT/pull/1322), [#1287](https://github.com/everettjf/PocketNT/pull/1287).
+- **The camera** for programs that use Media Foundation or DirectShow, as Edge and older ones: Android asks for the permission when a program opens it
+  ([#282](https://github.com/everettjf/PocketNT/issues/282), [#980](https://github.com/everettjf/PocketNT/issues/980), [#1064](https://github.com/everettjf/PocketNT/issues/1064)). vthonte had shown a way in [#965](https://github.com/everettjf/PocketNT/pull/965).
+- **Pictures that one program draws and another one shows**, as in Edge's and Chrome's processes, have their colours with the graphics driver, too.
+- **Windows move as they open, close and are minimized**, unless a program or the setting says no. By JamieJiami, [#1271](https://github.com/everettjf/PocketNT/pull/1271), [#1275](https://github.com/everettjf/PocketNT/pull/1275).
+- **Programs of older kinds**, by sinyuryuu: Chinese, Japanese and Korean in ANSI programs, with their dialogs, trees and the clipboard ([#1389](https://github.com/everettjf/PocketNT/pull/1389), [#1390](https://github.com/everettjf/PocketNT/pull/1390), [#1402](https://github.com/everettjf/PocketNT/pull/1402), [#1403](https://github.com/everettjf/PocketNT/pull/1403), [#1404](https://github.com/everettjf/PocketNT/pull/1404), [#1441](https://github.com/everettjf/PocketNT/pull/1441), [#1442](https://github.com/everettjf/PocketNT/pull/1442));
+  sizes of fonts, and glyphs that are put together ([#1391](https://github.com/everettjf/PocketNT/pull/1391), [#1348](https://github.com/everettjf/PocketNT/pull/1348), [#1347](https://github.com/everettjf/PocketNT/pull/1347)); windows that are see-through or have a shape of their own ([#1286](https://github.com/everettjf/PocketNT/pull/1286), [#1346](https://github.com/everettjf/PocketNT/pull/1346)); files that are dropped on another program ([#1440](https://github.com/everettjf/PocketNT/pull/1440)).
+- **Chinese, Japanese and Korean Windows** use their own fonts in title bars and messages, as Windows does, and a text that does not fit no longer ends with half a character.
+  By kmsrepo, [#1462](https://github.com/everettjf/PocketNT/pull/1462).
+- **Turning the phone** no longer flashes, and Start and the tips of the taskbar stay where they belong. By VdanielVPL, [#1397](https://github.com/everettjf/PocketNT/pull/1397), [#1415](https://github.com/everettjf/PocketNT/pull/1415), [#1443](https://github.com/everettjf/PocketNT/pull/1443).
+- **The mouse**: the buttons at its side lead back and forward ([#1345](https://github.com/everettjf/PocketNT/pull/1345)), the middle one has its pictures ([#1416](https://github.com/everettjf/PocketNT/pull/1416)), and the title bar's buttons work where they are seen ([#1434](https://github.com/everettjf/PocketNT/pull/1434)). By sinyuryuu.
+- **Languages**: the taskbar says which one you type in and switches it ([#1316](https://github.com/everettjf/PocketNT/pull/1316)), and programs can load a keyboard layout ([#1358](https://github.com/everettjf/PocketNT/pull/1358)). By MosheL and ptrinh.
+- **The PC keyboard** has the colours of Windows 11's touch keyboard. *Use the built-in keyboard by default* in its settings puts it in the place of the phone's.
+- **An external display** has a resolution and a shape of its own. By ree9622, [#1310](https://github.com/everettjf/PocketNT/pull/1310), [#1309](https://github.com/everettjf/PocketNT/pull/1309).
+- **Installers** that set who may see a service ([#1308](https://github.com/everettjf/PocketNT/issues/1308)), and answers to 32-bit programs that came twice ([#1288](https://github.com/everettjf/PocketNT/issues/1288)).
+- **A chosen Vulkan driver** is not given up because of programs that end in order. By ibnii, [#1439](https://github.com/everettjf/PocketNT/pull/1439).
+- **Programs for MS-DOS and 16-bit Windows** get the answers that Windows gives them, and another program can run them. By ptrinh, [#1377](https://github.com/everettjf/PocketNT/pull/1377), [#1378](https://github.com/everettjf/PocketNT/pull/1378).
+- **Linux and Mac (Beta)**: .NET Framework 3.5 ([#1366](https://github.com/everettjf/PocketNT/pull/1366)) and scheduled tasks ([#1359](https://github.com/everettjf/PocketNT/pull/1359)) by ptrinh; on a Mac, by sinyuryuu, files copied in the Finder can be pasted ([#1406](https://github.com/everettjf/PocketNT/pull/1406)), Option opens menus ([#1293](https://github.com/everettjf/PocketNT/pull/1293)), and a program's own pointer is shown ([#1344](https://github.com/everettjf/PocketNT/pull/1344)).
+
+## 0.6.3
+
+A repair of what 0.6.2 broke.
+
+- **VS Code, Claude, Antigravity and other programs made with Electron** closed by themselves some seconds after their start ([#1333](https://github.com/everettjf/PocketNT/issues/1333), [#1335](https://github.com/everettjf/PocketNT/issues/1335)).
+- **Windows in Spanish** had the taskbar, Start and the menus the wrong way round, as for Arabic ([#1337](https://github.com/everettjf/PocketNT/issues/1337), [#1349](https://github.com/everettjf/PocketNT/issues/1349)).
+- **No taskbar and no desktop icons** on phones whose Linux does not let one program look into another ([#1284](https://github.com/everettjf/PocketNT/issues/1284)).
+- **Games on phones with 8 GB of memory or less** see as much graphics memory as with 0.6.1, in case that is why some became slower. We could not repeat it on our phones, so please tell us whether it helps ([#1353](https://github.com/everettjf/PocketNT/issues/1353), [#1332](https://github.com/everettjf/PocketNT/issues/1332)).
+- **Everything starts faster again after large programs were installed or removed**, such as Microsoft 365: what Windows remembers of its settings is made smaller at the next start after 2 MB of changes, not 16. On a Pixel 10 Pro with Office, the desktop came after 1 second instead of 12, and File Explorer after 6 instead of 58.
+- **Check marks in menus** keep their shape where menus are laid out from the right. By MosheL, [#1291](https://github.com/everettjf/PocketNT/pull/1291).
+- **The volume mixer** finds the speakers. By sinyuryuu, [#1313](https://github.com/everettjf/PocketNT/pull/1313).
+- **Mac**: pictures of more than 3 million pixels can be pasted into Windows programs. By sinyuryuu, [#1294](https://github.com/everettjf/PocketNT/pull/1294).
+
 ## 0.6.2
 
 **Programs that closed by themselves, or did not start**

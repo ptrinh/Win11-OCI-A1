@@ -290,6 +290,10 @@ NTSYS(NtCreateUserProcess) {
     u32 pflags = c.arg32(6), tflags = c.arg32(7);
     u64 pp = c.arg(8), ci = c.arg(9), al = c.arg(10);
     if (!pp) return st::INVALID_PARAMETER;
+    if (!ke::room_for_process()) {
+        logf("[process] %d programs run already, which is all that PocketNT has room for", ke::kMaxProcesses);
+        return st::INSUFFICIENT_RESOURCES;  // ERROR_NO_SYSTEM_RESOURCES
+    }
 
     // The attribute list: the image name in, the client id and image information out.
     std::u16string image_nt;

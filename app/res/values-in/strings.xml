@@ -147,6 +147,7 @@
     <string name="lost_title">Windows berhenti</string>
     <string name="lost_about">Sesi berakhir secara tidak terduga. Detailnya ada di laporan.</string>
     <string name="lost_killed">Android menghentikan Windows untuk mengosongkan memori atau karena prosesnya terlalu banyak. Menutup aplikasi lain dan membuka lebih sedikit program sekaligus mungkin membantu. Jika sering terjadi, aktifkan “Nonaktifkan batasan proses turunan” di opsi developer Android, jika tersedia di ponsel Anda.</string>
+    <string name="lost_killed_old">Android menghentikan Windows untuk mengosongkan memori atau karena prosesnya terlalu banyak. Menutup aplikasi lain dan membuka lebih sedikit program sekaligus mungkin membantu. Jika sering terjadi, “Yang bisa dilakukan” di bawah menunjukkan cara mencabut batasnya di perangkat ini.</string>
     <string name="lost_forbidden">Android di ponsel ini melarang sesuatu yang diperlukan PocketNT. Laporkan masalah ini agar dapat diperbaiki.</string>
     <string name="lost_crashed">PocketNT mengalami error (sinyal %1$d). Laporkan masalah ini agar dapat diperbaiki.</string>
     <string name="lost_fatal">PocketNT tidak dapat melanjutkan: %1$s</string>
@@ -290,6 +291,14 @@
     <string name="kept_battery">Izinkan PocketNT berjalan di latar belakang</string>
     <string name="kept_battery_about">Di Baterai, pilih setelan tanpa batasan.</string>
     <string name="kept_more">Selengkapnya</string>
+    <string name="kept_adb">Matikan batasnya lewat komputer</string>
+    <string name="kept_adb_about">Sekali jalan lewat adb; Android ini tidak punya sakelarnya.</string>
+    <string name="kept_adb_1213">Sambungkan perangkat ke komputer dengan USB debugging menyala, lalu jalankan baris ini sekali:\n\n%1$s</string>
+    <string name="kept_adb_12">Android 12 hanya punya batasnya, tanpa sakelar. Sambungkan perangkat ke komputer dengan USB debugging menyala, lalu jalankan baris ini sekali:\n\n%1$s\n\nAndroid bisa memasang kembali batasnya nanti; jika begitu, jalankan lagi.</string>
+    <string name="kept_adb_copy">Salin</string>
+    <string name="kept_adb_copied">Disalin</string>
+    <string name="kept_huawei">Izinkan PocketNT tetap jalan di Peluncuran aplikasi Huawei</string>
+    <string name="kept_huawei_about">Di sana, matikan Kelola otomatis untuk PocketNT, lalu aktifkan ketiganya: peluncuran otomatis, peluncuran sekunder, berjalan di latar belakang.</string>
     <string name="bar_clean">Kosongkan ruang</string>
     <string name="clean_looking">Mencari yang bisa dihapus…</string>
     <string name="clean_nothing">Tidak ada yang bisa dikosongkan.</string>

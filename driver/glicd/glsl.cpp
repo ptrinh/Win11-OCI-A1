@@ -304,6 +304,10 @@ private:
             if (auto i = s->find(n); i != s->end()) return &i->second;
         return nullptr;
     }
+    // A variable called like a function or a structure hides it in HLSL from its declaration on, where its own first value and what is
+    // written around it may still need it: it gets a name of its own. A shader's own names never begin with gl_.
+    bool taken(const string& n) const { return functions_.count(n) || structs_.count(n); }
+    string another(const string& n) { return "gl_" + to_string(++hiding_) + "_" + n + "_"; }
     string hlsl(const Type& t) const { return plain(out_.structs, t); }
     string declare(const Type& t, const string& n) const { return hlsl(t) + " " + n + brackets(t); }
     string zero(const Type& t) const { return "(" + hlsl(t) + brackets(t) + ")0"; }
@@ -1230,7 +1234,7 @@ private:
         do {
             Type t = base;
             // "vec3 n = normalize(n)" means the n outside on the right: one that hides another gets a name of its own.
-            const string n = name(), as = n + "_" + (!global && look(n) ? to_string(++hiding_) + "_" : "");
+            const string n = name(), as = !global && (look(n) || taken(n)) ? another(n) : n + "_";
             sizes(&t);
             string value;
             std::optional<long long> known;
@@ -1431,7 +1435,7 @@ private:
             string a = "unnamed" + to_string(f.args.size());
             if (tok().kind == Token::Name) a = name();
             sizes(&t);
-            const string as = a + "_";
+            const string as = a == n || taken(a) ? another(a) : a + "_";
             f.args.push_back(t), f.writes.push_back(q.out || q.inout);
             if (!s.empty()) s += ", ";
             const size_t from = s.size();

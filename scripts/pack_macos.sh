@@ -14,8 +14,8 @@ mkdir -p "$out/windows" "$out/windows32" "$out/lib" "$out/licenses"
 
 cp build/macos/pocketnt linux/setup.sh LICENSE ADDITIONAL-TERMS.md "$out/"
 sed -E 's#\]\((\.\./)?([a-zA-Z-]+\.md)#](https://github.com/everettjf/PocketNT/blob/main/docs/\2#g' docs/macos.md > "$out/README.md"
-cp build/guest/pntshell.exe build/guest/pnt{d3d,audio,sxs,ui,gl}{,64}.dll "$out/windows/"
-for d in d3d audio sxs ui gl; do cp build/guest/pnt${d}32.dll "$out/windows32/pnt$d.dll"; done  # for SysWOW64
+cp build/guest/pntshell.exe build/guest/pnt{d3d,audio,capture,sxs,ui,gl}{,64}.dll "$out/windows/"
+for d in d3d audio capture sxs ui gl; do cp build/guest/pnt${d}32.dll "$out/windows32/pnt$d.dll"; done  # for SysWOW64
 cp build/guest/pntshell.exe "$out/windows32/"  # as which 32-bit programs find it; the other one runs (spawn.cpp)
 python3 scripts/get_windows.py --list > "$out/windows-images.txt"
 cp build/macos/{libkrun.dylib,gvproxy,pntgpu,libMoltenVK.dylib,linux,linux.files,empty.img.gz} "$out/lib/"
@@ -42,5 +42,5 @@ cp -R build/macos/PocketNT.app "$app"
 cp -R "$out" "$app/Contents/Resources/pocketnt"
 sign --entitlements macos/app/PocketNT.entitlements "$app"
 codesign --verify --strict "$app"
-ditto -c -k --keepParent "$app" "$archive"
+ditto -c -k --norsrc --noextattr --keepParent "$app" "$archive"
 echo "[macos] $app, $archive"

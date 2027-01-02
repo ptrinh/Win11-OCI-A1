@@ -111,7 +111,8 @@ constexpr u64 Size = 0x100;
 namespace wnd {
 constexpr u64 h = 0x00;
 constexpr u64 pSelf = 0x08;
-constexpr u64 state = 0x10;       // u32 flags; byte 0x10: 2 scroll bar down, 4 scroll bar across, 0x40 caption active; byte 0x12: 1 dialog, 4 server-side proc, 8 ANSI proc
+constexpr u64 state = 0x10;       // u32 flags; byte 0x10: 2 scroll bar down, 4 scroll bar across, 0x40 caption active; byte 0x12: 1 dialog, 4 server-side proc, 8 ANSI proc;
+                                  // byte 0x13: 0x20 made with CreateWindowExA, for which WM_NOTIFYFORMAT has controls send ANSI notifications
 constexpr u64 ExStyle = 0x18;
 constexpr u64 style = 0x1c;
 constexpr u64 hModule = 0x20;
@@ -128,6 +129,7 @@ constexpr u64 pcls = 0x80;
 constexpr u64 hrgnUpdate = 0x88;
 constexpr u64 pSBInfo = 0x90;     // scroll.cpp
 constexpr u64 spmenu = 0x98;
+constexpr u64 shape = 0xa8;       // an HRGN, on the screen: GetWindowRgn and GetWindowRgnBox ask for no region where it is 0
 constexpr u64 cbwndExtra = 0xc8;
 constexpr u64 dwUserData = 0xd8;
 constexpr u64 actctx = 0xe0;      // the activation context that its procedure runs in
@@ -160,7 +162,7 @@ struct HeapBlock {  // for the time of a call
     HeapBlock(const HeapBlock&) = delete;
 };
 
-u64 handle_alloc(u8 type, u64 obj, u32 owner_tid);  // stores the handle at obj+0
+u64 handle_alloc(u8 type, u64 obj, u32 owner_tid);  // stores the handle at obj+0. 0 if there is no room: ERROR_NO_MORE_USER_HANDLES
 u64 handle_object(u64 h, u8 type);                  // 0 if h is not a live object of that type
 void handle_free(u64 h);
 std::vector<u64> handle_objects(u8 type);           // every live one
@@ -189,6 +191,7 @@ void thread_attach(Call& c);
 
 // Calls user32 (PEB->KernelCallbackTable) from a system call.
 enum Callback : u32 {
+    CB_fnCOPYGLOBALDATA = 1,
     CB_fnDWORD = 2,
     CB_fnHkINDWORD = 40,
     CB_ClientGetMessageMPH = 73,

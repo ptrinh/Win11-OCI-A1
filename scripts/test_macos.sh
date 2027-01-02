@@ -32,8 +32,8 @@ if [ "${1:-}" = guest ]; then
     if [ ${#names[@]} = 0 ]; then
         for f in tests/guest/*.expected; do
             n=$(basename "$f" .expected)
-            [[ -n ${X86:-} && ( $n == atomics || $n == answers ) ]] && continue  # there is none for 32 bits
-            case $n in pace_gpu | video | vk_smoke | vk_objects | vk_draw) ;; *) names+=("$n") ;; esac
+            [[ -n ${X86:-} && ( $n == atomics || $n == answers || $n == manufacturing || $n == appxgraph || $n == ctxwhere ) ]] && continue  # there is none for 32 bits
+            case $n in pace_gpu | video | vk_smoke | vk_objects | vk_draw | vk_chosen) ;; *) names+=("$n") ;; esac
         done
     fi
     [ ${#names[@]} -ge "$jobs" ] || jobs=${#names[@]}

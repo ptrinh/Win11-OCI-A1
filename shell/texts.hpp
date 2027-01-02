@@ -30,6 +30,9 @@ inline const char16_t *text_in(unsigned lcid, Text t) {
     case 0x0C: switch (t) {
 #include "texts/fr.inc"
     } break;
+    case 0x0D: switch (t) {
+#include "texts/he.inc"
+    } break;
     case 0x10: switch (t) {
 #include "texts/it.inc"
     } break;
@@ -77,16 +80,16 @@ inline const char16_t *text_in(unsigned lcid, Text t) {
 #ifdef _WIN32
 inline const wchar_t *text_of(Text t) { return reinterpret_cast<const wchar_t *>(text_in(GetUserDefaultUILanguage(), t)); }
 // The languages Windows writes from the right: Arabic, Hebrew, and the others of that script.
-inline bool right_to_left() {
-    switch (PRIMARYLANGID(GetUserDefaultUILanguage())) {
+constexpr bool from_right(unsigned language) {
+    switch (language & 0x3FF) {
         case 0x01:  // Arabic
-        case 0x0A:  // Syriac
         case 0x0D:  // Hebrew
         case 0x20:  // Urdu
         case 0x29:  // Persian
         case 0x2D:  // Divehi
         case 0x3D:  // Yiddish
         case 0x59:  // Sindhi
+        case 0x5A:  // Syriac (0x0A is Spanish)
         case 0x60:  // Kashmiri
         case 0x63:  // Pashto
         case 0x80:  // Uighur
@@ -96,4 +99,7 @@ inline bool right_to_left() {
             return false;
     }
 }
+static_assert(from_right(0x0401) && from_right(0x040D) && from_right(0x045A) && from_right(0x0429));  // Arabic, Hebrew, Syriac, Persian
+static_assert(!from_right(0x0C0A) && !from_right(0x080A) && !from_right(0x0409) && !from_right(0x0416));  // Spanish (two), English, Portuguese
+inline bool right_to_left() { return from_right(GetUserDefaultUILanguage()); }
 #endif

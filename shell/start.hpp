@@ -8,5 +8,6 @@ void init();    // on the taskbar's thread
 void toggle();
 void hide();
 bool shown();
+void fit();     // to the screen and the colours as they are now
 void power_menu(HWND owner, POINT at);
 }

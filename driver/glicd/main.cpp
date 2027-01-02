@@ -538,7 +538,7 @@ static const char kWgl[] = "WGL_ARB_extensions_string WGL_EXT_extensions_string 
 struct Wish { int major, minor; bool core; };
 static DWORD wish_slot = TLS_OUT_OF_INDEXES;
 static HGLRC WINAPI create_context(HDC dc, HGLRC share, const int* what) {
-    Wish w{1, 0, false};
+    Wish w{1, 0, false};  // the values of who names none
     int profile = 1;  // core
     for (; what && *what; what += 2) switch (*what) {
         case 0x2091: w.major = what[1]; break;
@@ -667,7 +667,8 @@ DHGLRC WINAPI DrvCreateLayerContext(HDC dc, INT layer) {
     c->format = s->format;
     if (const Wish* w = static_cast<Wish*>(TlsGetValue(wish_slot))) {
         c->core = w->core;
-        if (w->major > 3) c->major = 4, c->minor = 3;
+        // 1.0, which is also who names no version, gets the newest there is, as from the makers' drivers (wgpu, #1444).
+        if (w->major > 3 || (w->major == 1 && !w->minor)) c->major = 4, c->minor = 3;
     }
     return reinterpret_cast<DHGLRC>(c);
 }

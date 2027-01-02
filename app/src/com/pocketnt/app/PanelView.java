@@ -20,6 +20,7 @@ import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.WindowInsets;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
@@ -182,6 +183,36 @@ final class PanelView extends View {
     void show(Bitmap b) {
         shown = b;
         if (!externalTouchpad) postInvalidateOnAnimation();
+    }
+
+    /** Whether Windows' picture is as large as was asked for, or is on another display. */
+    boolean fits() {
+        return externalTouchpad || link != null && shown != null && link.fits(shown);
+    }
+
+    private final ViewTreeObserver.OnPreDrawListener awaits = this::cameOrLate;
+    private long awaitedUntil;
+
+    /**
+     * The phone is turned. Android shows the screen as it was until this window draws. So the window waits for Windows' picture of the new size, for a
+     * second at most: the old one would be seen small, in the middle of a black screen.
+     */
+    void awaitPicture() {
+        getViewTreeObserver().removeOnPreDrawListener(awaits);
+        getViewTreeObserver().addOnPreDrawListener(awaits);
+        awaitedUntil = SystemClock.uptimeMillis() + 1000;
+    }
+
+    private boolean cameOrLate() {
+        if (!fits() && SystemClock.uptimeMillis() < awaitedUntil) return false;
+        getViewTreeObserver().removeOnPreDrawListener(awaits);
+        return true;
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        getViewTreeObserver().removeOnPreDrawListener(awaits);  // the window goes on with something else
+        super.onDetachedFromWindow();
     }
 
     void setCaret(Rect r, Rect window) {

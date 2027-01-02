@@ -904,29 +904,35 @@ html,body { margin:0; overflow:hidden; color:var(--omt-text); font:14px sans-ser
 #keyPopup.kp-win-grid .kp-item { font:11px sans-serif; }
 #keyPopup.kp-win-grid .kp-item:not(.sel) { background:var(--omt-surface-raised); }
 #keyPopup.kp-win-grid .kp-item.sel { background:var(--omt-surface); }
-/* Match the native keyboard, touchpad and toolbar in both themes. */
+/* The colors of Windows 11's touch keyboard, in both of its themes. */
 body {
-    --omt-surface:#151b26; --omt-surface-raised:#2c394c; --omt-surface-hover:#1c2839;
-    --omt-border-soft:#2b394f; --omt-text:#f1f5f9; --omt-muted:#bcccdc; --omt-subtle:#a4b7cc;
-    --omt-accent:#7dd3fc; --omt-accent-soft:#153e59; --omt-accent-ink:#0a0d12;
-    --key-bed:#0a0d12;
+    --omt-bg:#202020; --omt-surface:#2b2b2b; --omt-surface-raised:#3d3d3d; --omt-surface-hover:#2d2d2d; --omt-input-bg:#2d2d2d;
+    --omt-border-soft:#3a3a3a; --omt-border:#454545; --omt-border-strong:#6e6e6e;
+    --omt-text:#ffffff; --omt-muted:#cfcfcf; --omt-subtle:#ababab;
+    --omt-accent:#4cc2ff; --omt-accent-soft:#4a4a4a; --omt-accent-ink:#000; --omt-accent-hover:#47b1e8;
+    --omt-focus-color:#4cc2ff33; --omt-accent-sheen:#ffffff0a; --omt-accent-softer:#ffffff0a; --omt-accent-glow:#ffffff14;
+    --omt-table-head:#ffffff08; --omt-row-border:#ffffff14; --omt-bg-glow:transparent; --omt-bg-cool-glow:transparent; --omt-bg-bottom-glow:transparent;
+    --key-bed:#202020; --key-pressed:#5a5a5a;
 }
 body.theme-light {
-    --omt-surface:#f1f5f9; --omt-surface-raised:#fff; --omt-surface-hover:#cad8e6;
-    --omt-border-soft:#cbd5e1; --omt-border:#bcccdc; --omt-border-strong:#94a3b8;
-    --omt-text:#15283a; --omt-muted:#364d63; --omt-subtle:#52677d;
-    --omt-accent:#175885; --omt-accent-soft:#d8eafa; --omt-accent-ink:#fff;
-    --key-bed:#e3eaf1;
+    --omt-bg:#f3f3f3; --omt-surface:#f9f9f9; --omt-surface-raised:#fff; --omt-surface-hover:#e4e4e4; --omt-input-bg:#fff;
+    --omt-border-soft:#e0e0e0; --omt-border:#cfcfcf; --omt-border-strong:#8a8a8a;
+    --omt-text:#1a1a1a; --omt-muted:#4f4f4f; --omt-subtle:#616161;
+    --omt-accent:#005fb8; --omt-accent-soft:#dedede; --omt-accent-ink:#fff; --omt-accent-hover:#196ebf;
+    --omt-focus-color:#005fb833; --omt-accent-sheen:#0000000a; --omt-accent-softer:#0000000a; --omt-accent-glow:#00000014;
+    --omt-table-head:#00000008; --omt-row-border:#00000014;
+    --key-bed:#eeeeee; --key-pressed:#c8c8c8;
 }
 #dock #softKeyboard { background:var(--key-bed); border-top-color:transparent; }
-#dock #softKeyboard .kb-key { background:var(--omt-surface-raised); border-color:transparent; }
-#dock #softKeyboard .kb-key:is(.kb-special,.kb-mod,.kb-space,.kb-shift,.kb-symbol-toggle) {
+#dock #softKeyboard .kb-key { background:var(--omt-surface-raised); border-color:transparent; border-radius:4px; }
+#dock #softKeyboard .kb-key:is(.kb-special,.kb-mod,.kb-shift,.kb-symbol-toggle) {
     background:var(--omt-surface-hover);
 }
-#dock #softKeyboard .kb-key.kb-enter { background:#155d80; color:white; }
-#dock #softKeyboard .kb-key:is(:active,.active-touch,.active,.locked) {
-    background:#0369a1; color:white; border-color:transparent; box-shadow:none;
+#dock #softKeyboard .kb-key:is(:active,.active-touch) { background:var(--key-pressed); color:var(--omt-text); border-color:transparent; box-shadow:none; }
+#dock #softKeyboard .kb-key:is(.kb-enter,.active,.locked) {
+    background:var(--omt-accent); color:var(--omt-accent-ink); border-color:transparent; box-shadow:none;
 }
+#dock #softKeyboard .kb-key.kb-enter:is(:active,.active-touch) { background:var(--omt-accent-hover); }
 /* Size legends from the dock, which can be much narrower than the viewport. */
 #softKeyboard {
     --key-unit:var(--dock-unit,1vw);

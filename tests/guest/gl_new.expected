@@ -19,6 +19,10 @@ a texture: 4080c0ff
 its parts turned: ff00c040
 a shader of two texts: 808000ff
 a name that hides itself: 00ff00ff
+a name that hides its function: 00ff00ff
+what a function of the same name gives out: 00ffffff
+a name that hides its structure: ffff00ff
+another name that only looks like the hidden one: ff40ffff
 structures without a name: 80ff00ff
 a texture with signs: 8080ffff
 so far: 0

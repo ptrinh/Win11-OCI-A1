@@ -5,5 +5,10 @@ Direct3D 9: 800x600, above 0000ff, below ff0000
   at the display's pace: yes
 DirectDraw, 8 bits: 640x480, above 302010, below e0d0c0
   another colour: 640x480, above 605040, below e0d0c0
+  from the other surface: 640x480, above 605040, below e0d0c0
+DirectDraw, 8 bits, copied: 640x480, above 0000ff, below ff0000
+DirectDraw, 8 bits, written at once: 640x480, above 0000ff, below ff0000
+DirectDraw, 16 bits, copied: 640x480, above 0000ff, below ff0000
+DirectDraw, 16 bits, written at once: 640x480, above 0000ff, below ff0000
 back at the own size
 [exit 0]

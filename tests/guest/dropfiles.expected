@@ -1,0 +1,37 @@
+own window:
+  files: 2, at 12 34
+  C:\f\<4f60><597d> 0.txt
+  C:\f\<4f60><597d> 1.txt
+  freed: 1
+  posted: 1, the sender has it still: 0
+own window:
+  files: 2, at 12 34
+  C:\f\old 0.txt
+  C:\f\old 1.txt
+  freed: 1
+  posted: 1, the sender has it still: 0
+own window:
+  files: 3000, at 12 34
+  C:\f\<4f60><597d> 0.txt
+  C:\f\<4f60><597d> 2999.txt
+  freed: 1
+  posted: 1, the sender has it still: 0
+another program's window:
+  files: 2, at 12 34
+  C:\f\<4f60><597d> 0.txt
+  C:\f\<4f60><597d> 1.txt
+  freed: 1
+  posted: 1, the sender has it still: 0
+another program's window:
+  files: 2, at 12 34
+  C:\f\old 0.txt
+  C:\f\old 1.txt
+  freed: 1
+  posted: 1, the sender has it still: 0
+another program's window:
+  files: 3000, at 12 34
+  C:\f\<4f60><597d> 0.txt
+  C:\f\<4f60><597d> 2999.txt
+  freed: 1
+  posted: 1, the sender has it still: 0
+[exit 0]

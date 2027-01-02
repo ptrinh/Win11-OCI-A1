@@ -17,9 +17,9 @@ lock all of it: 1
 read next to the lock: 0
 delete while it is open: 32, there
 downgrade lock: 1 0 1 0 1, upgrade denied: 1
-delete while it is mapped: 5, there
-replace while it is mapped: 5
-replace: 0
+delete while it is mapped: 0, gone
+replace while it is mapped: 0
+replace: 2
 write to a running program: 32
 delete a running program: 5
 flush a view: 1, private memory: 0

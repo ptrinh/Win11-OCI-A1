@@ -1,0 +1,36 @@
+device: 00000000
+supported: 00000000 1
+no window: 80070057
+a window in another: 80070057
+no monitor: 80070057
+the window: 00000000, A window to record, 200x120
+its end is told of: 00000000
+a format without alpha: 80070057
+no size: 80070057
+a pool: 00000000
+a session for nothing: 80070057
+a session: 00000000
+with the pointer: 1, with a border: 1
+before the start: 00000000 nothing
+start: 00000000
+  the window: red and green, 200x120 in 200x120, format 87
+  told: yes, on another thread
+  another colour, and covered: blue and green, 200x120 in 200x120, format 87
+  while nothing changes: no frame
+  larger than the pool: blue and yellow, 300x160 in 200x120, format 87
+  the window: 300x160
+  a larger pool: 00000000
+  all of it: blue and green, 300x160 in 300x160, format 87
+  without the pointer: one colour
+  with the pointer: it is there
+start what was closed: 80000013
+a frame from what was closed: 80000013
+the screen: 00000000, all of it: 1
+a pool for this thread: 00000000
+  the window on it: blue and green
+  told: yes, on this thread
+a queue: 00000000
+a pool: 00000000
+  told: yes, on this thread
+the window is gone: told 1 times
+[exit 0]

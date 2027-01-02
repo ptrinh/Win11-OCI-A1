@@ -24,6 +24,7 @@ enum class Use { Test, Ask, Draw };
 // Opens the driver that POCKETNT_VULKAN_DRIVER names, or else the phone's libvulkan.so, and loads what comes before an instance.
 bool init(bool verbose = false, Use use = Use::Test);
 void settle(bool drew);  // it has drawn something, or ends in order without
+bool counted();          // a chosen driver is in use, and has not drawn anything yet as far as is known
 
 // Switches from a custom driver back to system libvulkan.so (e.g., if a custom
 // driver loaded via dlopen but rejected this GPU at vkCreateInstance or

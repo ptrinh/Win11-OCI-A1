@@ -154,7 +154,15 @@ static void with(int kind, HWND own) {
         printf(", again %s", yes(answers()));
         PostMessageW(g_bar, WM_RBUTTONUP, 0, MAKELPARAM(button(1), px(20)));
         printf(", its menu %s", yes(answers()));
-        click(from_right(10 + 88 + 4 + 11));
+        NOTIFYICONIDENTIFIER nid{sizeof nid, w, 0};
+        RECT ir{};
+        int icon_x = from_right(10 + 88 + 4 + 11);
+        if (SUCCEEDED(Shell_NotifyIconGetRect(&nid, &ir)) && ir.right > ir.left) {
+            POINT ip{(ir.left + ir.right) / 2, (ir.top + ir.bottom) / 2};
+            ScreenToClient(g_bar, &ip);
+            icon_x = ip.x;
+        }
+        click(icon_x);
         printf(", its icon %s", yes(answers()));
         HWND all = FindWindowW(L"PntSwitcher", 0);
         for (int open = 1; open >= 0; --open) {

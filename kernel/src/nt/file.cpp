@@ -42,6 +42,8 @@
 #include "pad.hpp"
 #include "pcw.hpp"
 #include "mmcss.hpp"
+#include "camera.hpp"
+#include "capture.hpp"
 #include "sound.hpp"
 #include "token.hpp"
 #include "../unaligned.hpp"
@@ -264,6 +266,8 @@ static NTSTATUS open_file(Call& c, u64 handle_out, u32 access, u64 attrs, u64 io
         }
         else if (d == u"MOUNTPOINTMANAGER") f = make_fd_file(-1, false, Device::Mount);
         else if (d == u"PNTSOUND") sound_open(*(f = make_fd_file(-1, false, Device::Sound)));
+        else if (d == u"PNTCAMERA") camera_open(*(f = make_fd_file(-1, false, Device::Camera)));
+        else if (d == u"PNTCAPTURE") f = make_fd_file(-1, false, Device::Capture);
         else if (d.compare(0, 8, u"USB#VID_") == 0 || d.compare(0, 8, u"HID#VID_") == 0) {
             f = make_fd_file(-1, false, Device::Pad);
             if (!pad_open(rp.device, *f)) return st::OBJECT_NAME_NOT_FOUND;
@@ -384,19 +388,22 @@ static std::shared_ptr<File> file_of(u64 h, NTSTATUS& s) { return ref_as<File>(h
 // Everything but sockets is finished when the call returns, but an overlapped caller still expects
 // what follows: the event, the APC, or a packet at the port the file is associated with.
 void complete_io(Call& c, u64 event, u64 iosb, NTSTATUS s, u64 info) {
-    put_iosb(iosb, s, info);
+    u64 apc = c.arg(2), ctx = c.arg(3);
+    LateStatus status{iosb};
+    const u64 own = apc ? status.own() : 0;
     // On Windows, synchronous NT_ERROR returns (including STATUS_END_OF_FILE) never
     // signal the event or queue an APC / IOCP packet; callers treat them as completed
     // immediately and may free the OVERLAPPED / TP_IO right away.
-    if (s >= 0xC0000000) return;
+    if (s >= 0xC0000000) return put_iosb(iosb, s, info);
     std::shared_ptr<Event> ev;
     NTSTATUS es;
     if (event) ev = ref_as<Event>(event, ObjType::Event, es);
     auto f = ref_as<File>(c.arg(0), ObjType::File, es);
-    u64 apc = c.arg(2), ctx = c.arg(3);
+    if (f && !f->synchronous()) status.direct();
+    status.put(s, info);
     std::lock_guard lk(wait_mutex());
     if (ev) ev->set(true);
-    if (apc && c.th) c.th->apcs.push_back(Apc{apc, ctx, iosb, 0});
+    if (apc && c.th) c.th->apcs.push_back(Apc{apc, ctx, own, 0});
     else if (f && f->port && ctx && !(f->port_flags & 1)) iocp_post(f->port.get(), f->port_key, ctx, s, info);
 }
 
@@ -855,7 +862,8 @@ NTSYS(NtSetInformationFile) {
             if ((fl & 0x11) == 1 && !f->directory && !f->link && !f->host_path.empty() && stat(f->host_path.c_str(), &sb) == 0 &&
                 (attributes_of(sb, f->host_path) & FILE_ATTRIBUTE_READONLY))
                 return st::CANNOT_DELETE;
-            if ((fl & 1) && !f->directory && f->fd >= 0 && file_has_section(f->fd)) return st::CANNOT_DELETE;
+            // With POSIX' meaning (2), as DeleteFile asks for it, only a file that runs is kept; one that is mapped goes, and the maps stay.
+            if ((fl & 1) && !f->directory && f->fd >= 0 && (fl & 2 ? file_has_image(f->fd) : file_has_section(f->fd))) return st::CANNOT_DELETE;
             if ((fl & 1) && f->directory && !f->link && !std::filesystem::is_empty(f->host_path, ec) && !ec) return st::DIRECTORY_NOT_EMPTY;
             f->delete_on_close = (fl & 1) != 0;
             break;
@@ -934,7 +942,7 @@ NTSYS(NtSetInformationFile) {
             const bool itself = !link && (rp.exists || rp.link) && is_asked(f->host_path) && same_entry(rp.host, f->host_path);
             std::string named = is_asked(rp.host) ? rp.host.substr(0, rp.host.rfind('/') + 1) + narrow(asked) : rp.host;
             if ((rp.exists || rp.link) && !replace && !itself) return st::OBJECT_NAME_COLLISION;
-            if (rp.exists && !rp.link && !itself && rp.host != f->host_path && !file_can_be_replaced(rp.host)) return st::ACCESS_DENIED;
+            if (rp.exists && !rp.link && !itself && rp.host != f->host_path && !file_can_be_replaced(rp.host, ex && flags & 2)) return st::ACCESS_DENIED;
             if (link) {
                 s = rp.exists && rp.host == f->host_path ? st::SUCCESS : another_name(f->host_path, rp.host);
                 if (!nt_success(s)) return s;
@@ -1264,7 +1272,7 @@ static NTSTATUS query_directory(Call& c, u64 h, u64 iosb, u64 buf, u32 len, u32 
         if (single) break;
     }
     if (!count) {
-        NTSTATUS e = first ? st::NO_SUCH_FILE : st::NO_MORE_FILES;
+        NTSTATUS e = first && !f->pipe_dir ? st::NO_SUCH_FILE : st::NO_MORE_FILES;  // the pipes' never says the first
         put_iosb(iosb, e, 0);
         return e;
     }
@@ -1381,6 +1389,18 @@ NTSYS(NtDeviceIoControlFile) {
         complete_io(c, c.arg(1), c.arg(4), s, info);
         return s;
     }
+    if (f->dev == Device::Camera) {
+        u64 info = 0;
+        s = camera_ioctl(*f, c.arg32(5), c.arg(6), c.arg32(7), c.arg(8), c.arg32(9), info);
+        complete_io(c, c.arg(1), c.arg(4), s, info);
+        return s;
+    }
+    if (f->dev == Device::Capture) {
+        u64 info = 0;
+        s = capture_ioctl(c.arg32(5), c.arg(6), c.arg32(7), c.arg(8), c.arg32(9), info);
+        complete_io(c, c.arg(1), c.arg(4), s, info);
+        return s;
+    }
     if (f->dev == Device::Pad) {
         if (c.arg32(5) == kPadWait) return pad_wait(c, f, c.arg(8), c.arg32(9));
         u64 info = 0;
@@ -1389,8 +1409,9 @@ NTSYS(NtDeviceIoControlFile) {
         return s;
     }
     if (f->dev == Device::Android) {
-        s = android_ioctl(c.arg32(5), c.arg(6), c.arg32(7));
-        complete_io(c, c.arg(1), c.arg(4), s, 0);
+        u64 info = 0;
+        s = android_ioctl(c.arg32(5), c.arg(6), c.arg32(7), c.arg(8), c.arg32(9), info);
+        complete_io(c, c.arg(1), c.arg(4), s, info);
         return s;
     }
     if (f->dev == Device::Mmcss) {

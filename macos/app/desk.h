@@ -15,4 +15,5 @@
 - (void)press:(int)key down:(bool)down;  // a virtual key of Windows
 - (void)letGo;                          // of all keys and buttons
 - (bool)save:(NSString*)path;           // the picture, as PNG
+- (NSCursor*)pointer;                   // as it looks over the view now
 @end

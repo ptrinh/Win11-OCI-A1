@@ -1,0 +1,21 @@
+made: yes, kind 12
+as wide as the screen: yes
+takes a bitmap: no
+closed: yes, kind 13
+one rectangle: header yes, 6 records, bounds 10,20,50,40, size right yes
+records: 1 39 37 37 rectangle(10,20,50,40) 14
+filled, left of 0: header yes, 6 records, bounds -300,-200,-101,4, size right yes
+empty: header yes, 2 records, bounds 0,0,-1,-1, size right yes
+frame 0,0,10000,5000, description 20: PocketNT, A picture
+from its bytes: header yes, 6 records, bounds 10,20,50,40, size right yes
+drawn again: in it 0000ff, before it ffffff, after it ffffff
+played: yes, in it 0000ff, far from it ffffff
+limit 2: in it 000000, outside ffffffff, without it 000000
+from a file: header yes, 4 records, bounds 5,5,60,5, size right yes
+the file goes: yes
+old: yes, kind 4
+closed: yes, kind 9, 48 bytes
+deleted: yes, again: no
+3000 in a row: yes
+deleted: yes
+[exit 0]

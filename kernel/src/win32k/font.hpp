@@ -4,6 +4,7 @@
 #include <atomic>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -25,6 +26,8 @@ struct FontSignature {
     u32 csb[2];
 };
 
+class FontCode;
+
 // The path of a font that a program has in memory: this and a descriptor.
 constexpr std::string_view kFontInMemory = "/proc/self/fd/";
 
@@ -45,7 +48,11 @@ public:
     std::string path;                             // on the host
     u64 written = 0;                              // the file's time, as Windows counts it
     u32 index = 0;                                // face in a collection
-    std::atomic<bool> removed{false};             // a program's own font that it took back
+    bool windows = false;                         // from C:\\Windows\\Fonts
+    // How many times the program added it, by FR_PRIVATE (1) and FR_NOT_ENUM (2).
+    std::atomic<int> added[4] = {};
+    bool there() const { return windows || added[0] > 0 || added[1] > 0 || added[2] > 0 || added[3] > 0; }
+    bool listed() const { return windows || (there() && !(added[2] > 0 || added[3] > 0)); }
     std::u16string family, style, full;           // in the system's language, else English
     std::vector<std::u16string> families;         // the family name in every language
 
@@ -56,10 +63,31 @@ public:
     // The glyph's contours in font units (y up).
     bool outline(u16 g, std::vector<std::vector<Point>>& contours, int depth = 0) const;
     i32 advance_units(u16 g) const;
+    i32 left_units(u16 g) const;
+    // Where the data of a glyph is, and how much.
+    u32 glyph_offset(u16 g, u32& len) const;
+    // The points of a glyph that is not made of others, and after which each contour ends; returns where its instructions are (their
+    // length comes before them).
+    u32 points(u32 glyph, std::vector<Point>& pts, std::vector<u16>& ends) const;
+    // Another glyph that one is made of: how it is turned and sized, and its offset, or without bit 1 two points that meet.
+    struct Part {
+        u16 flags, glyph;
+        i32 dx, dy;
+        float xx = 1, xy = 0, yx = 0, yy = 1;
+    };
+    Part part(u32& at) const;
     // A table by its tag ('cmap' = 0x636d6170), or the whole file for 0, and for 'ttcf' in a collection.
     bool table(u32 tag, u32& offset, u32& length) const;
     // Runs of characters the font has: {first, count}.
     std::vector<std::pair<u32, u32>> coverage() const;
+    // How wide the font itself says that a glyph is at a size (hdmx), -1 if it does not.
+    i32 advance_at(u16 g, i32 em) const;
+    // The size for a LOGFONT's height other than 0, and how far glyphs go up and down at it.
+    struct Size {
+        i32 em, ascent, descent;
+        i64 scale;  // for what goes in proportion: pixels per font unit, times 65536 and rounded as Windows does
+    };
+    Size size_for(i32 height) const;
 
     const u8* bytes() const { return base_; }
     size_t size() const { return size_; }
@@ -75,7 +103,8 @@ private:
     u16 num_hmetrics_ = 0;
     bool long_loca_ = false;
 
-    u32 glyph_offset(u16 g, u32& len) const;
+    mutable std::once_flag code_read_;
+    mutable std::unique_ptr<FontCode> code_;
     void read_names(u32 name);
 };
 
@@ -100,6 +129,7 @@ struct FontInstance {
     i32 weight = 400;
     bool italic = false, underline = false, strikeout = false, bold_synth = false;
     bool fixed_pitch = false;
+    bool own_widths = true;  // those that the font has for the size count
     u8 charset = 1;
     std::u16string face;
     float turn[4] = {1, 0, 0, 1};  // where a pixel right and a pixel down go: other than this for text that is turned
@@ -117,7 +147,7 @@ struct FontInstance {
 // The instance for a LOGFONT (height as LOGFONT.lfHeight: negative = em height, positive =
 // cell height, 0 = default).
 std::shared_ptr<FontInstance> font_instance(const std::u16string& face, i32 height, i32 weight, bool italic,
-                                            bool underline, bool strikeout, u8 charset);
+                                            bool underline, bool strikeout, u8 charset, bool own_widths = true);
 
 // The same with its glyphs turned; their advance stays that along the line.
 std::shared_ptr<FontInstance> turned_font(const std::shared_ptr<FontInstance>& f, const float turn[4]);
@@ -125,8 +155,8 @@ std::shared_ptr<FontInstance> turned_font(const std::shared_ptr<FontInstance>& f
 // Every face in C:\\Windows\\Fonts, and after them those the program added for itself. Its order stays, as programs know a face
 // by its place.
 const std::vector<std::shared_ptr<FontFile>>& all_fonts();
-int add_fonts(const std::string& host_path);  // how many faces the file has
-bool remove_fonts(const std::string& host_path);
+int add_fonts(const std::string& host_path, u32 flags);  // how many faces the file has
+bool remove_fonts(const std::string& host_path, u32 flags);
 // The character sets (LOGFONT.lfCharSet) a font covers.
 std::vector<u8> font_charsets(const FontFile& f);
 

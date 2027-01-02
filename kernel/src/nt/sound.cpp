@@ -3,7 +3,9 @@
 // starts when a stream first runs.
 #include "sound.hpp"
 
+#include <errno.h>
 #include <linux/futex.h>
+#include <signal.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <unistd.h>
@@ -122,6 +124,55 @@ NTSTATUS sound_ioctl(File& f, u32 code, u64 in, u32 in_len, u64 out, u32 out_len
         auto peak = [&](int c) { return all->alive ? std::bit_cast<float>(level.peak[c].load()) : 0; };
         *gp<sound::Master>(out) = {std::bit_cast<float>(level.gain.load()), level.mute, {peak(0), peak(1)}};
         info = sizeof(sound::Master);
+        return st::SUCCESS;
+    }
+    if (code == sound::kAppVolume) {
+        if (r.value == 1) {
+            const u32 target = static_cast<u32>(r.value2 / 8);  // Windows PID = host_pid * 8 (ke.cpp)
+            const float g = std::clamp(r.gain[0], 0.0f, 1.0f);
+            const u32 bits = std::bit_cast<u32>(g);
+            if (target) {
+                for (u32 i = 0; i < sound::kStreams; ++i) {
+                    Stream& s = all->streams[i];
+                    if (s.pid.load() == target && s.recording.load() == 0) {
+                        s.gain[0] = bits;
+                        s.gain[1] = bits;
+                    }
+                }
+            }
+            return st::SUCCESS;
+        }
+        if (!out || out_len < sizeof(sound::AppLevel)) return st::SUCCESS;
+        const u32 cap = std::min<u32>(out_len / sizeof(sound::AppLevel), sound::kStreams);
+        sound::AppLevel list[sound::kStreams]{};
+        u32 count = 0;
+        for (u32 i = 0; i < sound::kStreams; ++i) {
+            Stream& s = all->streams[i];
+            const u32 host_pid = s.pid.load();
+            if (!host_pid || s.recording.load() != 0) continue;
+            if (::kill(static_cast<pid_t>(host_pid), 0) != 0 && errno == ESRCH) continue;
+            const u32 win_pid = host_pid * 8;
+            const u32 run = s.running.load() ? 1u : 0u;
+            const float g = std::clamp(std::bit_cast<float>(s.gain[0].load()), 0.0f, 1.0f);
+            const float pk = all->alive
+                ? std::max(std::bit_cast<float>(s.peak[0].load()), std::bit_cast<float>(s.peak[1].load()))
+                : 0.0f;
+            bool merged = false;
+            for (u32 j = 0; j < count; ++j) {
+                if (list[j].pid == win_pid) {
+                    list[j].running |= run;
+                    if (run) list[j].gain = g;
+                    list[j].peak = std::max(list[j].peak, pk);
+                    merged = true;
+                    break;
+                }
+            }
+            if (!merged && count < cap) {
+                list[count++] = {win_pid, run, g, pk};
+            }
+        }
+        if (count) std::memcpy(gp<void>(out), list, count * sizeof(sound::AppLevel));
+        info = count * sizeof(sound::AppLevel);
         return st::SUCCESS;
     }
     if (code == sound::kOpen) {

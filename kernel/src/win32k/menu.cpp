@@ -80,6 +80,11 @@ u64 create_menu(u32 tid, bool popup) {
     auto* m = shm_new<Menu>();
     m->obj = heap_alloc(mn::Size);
     m->h = handle_alloc(TYPE_MENU, m->obj, tid);
+    if (!m->h) {
+        heap_free(m->obj);
+        shm_delete(m);
+        return 0;
+    }
     m->pid = current_pid();
     *gp<u64>(m->obj + mn::pSelf) = m->obj;
     m->popup = popup;
@@ -322,8 +327,13 @@ void menu_bar_by_program(Call& c, Window* w) {
 
 // ---- services -----------------------------------------------------------------------------
 
-NTSYS(NtUserCreateMenu) { return create_menu(w32(c).tid, false); }
-NTSYS(NtUserCreatePopupMenu) { return create_menu(w32(c).tid, true); }
+static u64 menu_for(Call& c, bool popup) {
+    const u64 h = create_menu(w32(c).tid, popup);
+    if (!h) set_last_error(c, 1158);  // ERROR_NO_MORE_USER_HANDLES
+    return h;
+}
+NTSYS(NtUserCreateMenu) { return menu_for(c, false); }
+NTSYS(NtUserCreatePopupMenu) { return menu_for(c, true); }
 
 // NtUserDestroyMenu(hmenu): with its submenus
 NTSYS(NtUserDestroyMenu) {

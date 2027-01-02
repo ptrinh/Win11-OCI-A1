@@ -23,7 +23,9 @@
 #include <set>
 
 #include "boot.hpp"
+#include "cpu.hpp"
 #include "fs.hpp"
+#include "image.hpp"
 #include "log.hpp"
 #include "vm.hpp"
 
@@ -343,7 +345,9 @@ void add_shared_dlls(std::vector<Private>& out, u64 base) {
     u32 nt;
     std::memcpy(&nt, gp<u8>(base) + 0x3C, 4);
     const u16 machine = *gp<u16>(base + nt + 4);
-    const std::string processor = machine == 0x14C ? "x86_" : machine == 0x8664 ? "amd64_" : "arm64_";
+    // A .NET program for any processor is a 32-bit file that runs as a 64-bit process, and loads that processor's DLLs.
+    const bool x86 = machine == 0x14C && g_wow;
+    const std::string processor = x86 ? "x86_" : machine == 0x8664 || (machine == 0x14C && kMachine == 0x8664) ? "amd64_" : "arm64_";
     struct Shared {
         std::array<u32, 4> version;
         std::u16string directory;

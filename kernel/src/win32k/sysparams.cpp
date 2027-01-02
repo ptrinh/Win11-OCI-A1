@@ -4,6 +4,7 @@
 
 #include "../boot.hpp"
 #include "../log.hpp"
+#include "../nls.hpp"
 #include "../registry.hpp"
 #include "../syscall.hpp"
 #include "draw.hpp"
@@ -58,7 +59,7 @@ i32 sys_metric(int i, u32 dpi) {
     case 32: case 33: return 3 + s(1);
     case 36: case 37: case 68: case 69: return s(4);
     case 38: case 39: return s(75);
-    case 43: return 3;
+    case 43: return 5;
     case 45: case 46: return 2;
     case 47: case 57: return s(160);
     case 48: case 58: return s(28);
@@ -71,6 +72,7 @@ i32 sys_metric(int i, u32 dpi) {
     case 62: return h + s(16);
     case 63: return 3;
     case 71: case 72: return s(15);
+    case 42: return cp_double_byte(g_config.acp);  // SM_DBCSENABLED
     case 74:  // SM_MIDEASTENABLED: editors use this to enable bidirectional controls
         for (u32 k = 0; k < layout_count(); ++k) {
             const u16 language = layout_at(k).lang & 0x3FF;
@@ -85,9 +87,10 @@ i32 sys_metric(int i) { return sys_metric(i, system_dpi()); }
 
 u32 sys_color(int i) { return i >= 0 && i < 31 ? kColors[i] : 0; }
 
-// user32 answers SM_MIDEASTENABLED from a flag, not from the table of metrics.
+// user32 answers SM_DBCSENABLED and SM_MIDEASTENABLED from flags, not from the table of metrics. By the first it also knows that a
+// character of Chinese, Japanese or Korean is two bytes for an ANSI program: in CharNextA, and as two WM_CHAR.
+constexpr u32 kDoubleByte = 2, kMidEast = 8;
 static void set_right_to_left(u64 psi) {
-    constexpr u32 kMidEast = 8;
     const i32 on = sys_metric(74);
     *gp<i32>(psi + srv::aiSysMet + 4 * 74) = on;
     *gp<u32>(psi) = (*gp<u32>(psi) & ~kMidEast) | (on ? kMidEast : 0);
@@ -107,7 +110,9 @@ static u32 step_dpi(u32 k) { return k ? 96 + 24 * (k - 1) : system_dpi(); }
 
 namespace {
 
-void logfont(u64 p, i32 height, i32 weight, const char16_t* face) {
+void logfont(u64 p, i32 height, i32 weight) {
+    // ANSI controls interpret bytes using the selected font's character set.
+    const char16_t* face = installed_language().ui_font;
     std::memset(gp<void>(p), 0, 0x5c);
     *gp<i32>(p) = height;
     *gp<i32>(p + 0x10) = weight;
@@ -120,6 +125,7 @@ void logfont(u64 p, i32 height, i32 weight, const char16_t* face) {
 
 void fill_server_metrics(u64 psi) {
     for (int i = 0; i < 0x60; ++i) *gp<i32>(psi + srv::aiSysMet + 4u * i) = sys_metric(i);
+    if (sys_metric(42)) *gp<u32>(psi) |= kDoubleByte;
     set_right_to_left(psi);
     for (u32 k = 0; k < srv::dpiSteps; ++k)
         for (auto& m : kDpiMetric)
@@ -128,7 +134,7 @@ void fill_server_metrics(u64 psi) {
     *gp<u16>(psi + srv::dpiSystem) = static_cast<u16>(system_dpi());
     *gp<u16>(psi + srv::dpiSystem2) = static_cast<u16>(system_dpi());
     *gp<u16>(psi + srv::bitsPixel) = 32;
-    logfont(psi + srv::lfMessage, -at_dpi(12, system_dpi()) - 1, 400, u"Segoe UI");  // user32 rounds the height up, which makes it 1 less high
+    logfont(psi + srv::lfMessage, -at_dpi(12, system_dpi()) - 1, 400);  // user32 rounds the height up, which makes it 1 less high
     for (u32 k = 0; k < srv::dpiSteps; ++k) {
         const u64 e = psi + srv::dpiInfo + k * srv::dpiInfoSize;
         const u32 dpi = step_dpi(k);
@@ -178,28 +184,28 @@ static u64 parameters(Call& c, u32 dpi) {
         *gp<i32>(b + 0x0c) = s(17);
         *gp<i32>(b + 0x10) = s(36);  // iCaptionWidth
         *gp<i32>(b + 0x14) = s(22);
-        logfont(b + 0x18, -s(12), 400, u"Segoe UI");
+        logfont(b + 0x18, -s(12), 400);
         *gp<i32>(b + 0x74) = s(22);
         *gp<i32>(b + 0x78) = s(22);
-        logfont(b + 0x7c, -s(12), 400, u"Segoe UI");
+        logfont(b + 0x7c, -s(12), 400);
         *gp<i32>(b + 0xd8) = s(19);
         *gp<i32>(b + 0xdc) = s(19);
-        logfont(b + 0xe0, -s(12), 400, u"Segoe UI");
-        logfont(b + 0x13c, -s(12), 400, u"Segoe UI");
-        logfont(b + 0x198, -s(12), 400, u"Segoe UI");
+        logfont(b + 0xe0, -s(12), 400);
+        logfont(b + 0x13c, -s(12), 400);
+        logfont(b + 0x198, -s(12), 400);
         *gp<i32>(b + 0x1f4) = s(4);
         std::memcpy(gp<void>(pv), m.data(), std::min<u32>(size ? size : 0x1f8, 0x1f8));
         return 1;
     }
     case 0x1f:  // SPI_GETICONTITLELOGFONT
-        if (pv) logfont(pv, -s(12), 400, u"Segoe UI");
+        if (pv) logfont(pv, -s(12), 400);
         return 1;
     case 0x2d:  // SPI_GETICONMETRICS: cbSize, horizontal and vertical spacing, wrap, LOGFONT
         if (!pv || *gp<u32>(pv) < 0x6c) return 0;
         *gp<i32>(pv + 0x04) = s(75);
         *gp<i32>(pv + 0x08) = s(75);
         *gp<i32>(pv + 0x0c) = 1;
-        logfont(pv + 0x10, -s(12), 400, u"Segoe UI");
+        logfont(pv + 0x10, -s(12), 400);
         return 1;
     case 0x42:  // SPI_GETHIGHCONTRAST: cbSize, flags, default scheme
         if (!pv) return 0;

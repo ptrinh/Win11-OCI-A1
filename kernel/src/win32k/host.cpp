@@ -13,6 +13,7 @@
 //                     n <count>                              visible top-level windows
 //                     p <text>                               the clipboard's text (\n, \\ escaped)
 //                     a 1                                    a program records: the microphone is needed
+//                     a 2                                    a program uses the camera: camera permission is needed
 //                     y <0|1>                                whether a program needs the screen to stay on
 //                     s <verb> <path or address>             Android is to open or share a file
 //                     x <restart>                            the session has ended
@@ -26,6 +27,7 @@
 
 #include "blend.hpp"
 
+#include <arpa/inet.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -57,6 +59,7 @@
 #include <utility>
 
 #include "../crash.hpp"
+#include "../../../driver/common/camera.hpp"
 #include "../../../driver/common/sound.hpp"
 #include "../boot.hpp"
 #include "../fs.hpp"
@@ -76,11 +79,6 @@ namespace pn::win32k {
 Display& display() { return shared_state<Display>(SLOT_DISPLAY); }
 
 namespace {
-
-struct FrameHeader {
-    u32 magic, width, height, stride;
-    std::atomic<u64> frames;
-};
 
 u8* g_frame = nullptr;  // the screen's
 i32 g_w = 0, g_h = 0;
@@ -133,7 +131,7 @@ std::string hex(const std::vector<u32>& pixels) {
 //   g <1|2> <x> <y>             what a finger that moves does there: 1 scroll, 2 drag
 //   q <shape>                   the pointer (IDC_*), 0 for none, 1 for a program's own, which looks as the last r says
 //   r <x> <y> <unit> <w> <h> <hex>   a program's own pointer, BGRA: where it points, and how wide a usual one is now
-//   c <x> <y> <buttons>         where the pointer is, in screen pixels; buttons: 1 left, 2 right, 4 middle
+//   c <x> <y> <buttons>         where the pointer is, in screen pixels; buttons: 1 left, 2 right, 4 middle, 8 and 16 at the side
 //   e | m                       a view's window is gone | was minimized
 // and, for the desktop:
 //   l <hwnd> <1 if minimized><TAB>program<TAB>title   a window, new or changed;  - <hwnd>   it is gone
@@ -459,12 +457,20 @@ void blend_window(Window* w, const Rect& r0) {
     u32* out = frame_pixels();
     const bool colorkey = (w->layered & 1) != 0;
     // The desktop's icons are drawn with alpha. Any other layer is as solid as it was made.
-    const bool premul = (w->layered & 4) || see_through(w) || (w->layer() && shells_own(w));
-    const u32 alpha = w->alpha;
+    const bool premul = (w->layered & 4) || see_through(w) || (w->layer() && shells_own(w)) || w->by_alpha();
+    const u32 alpha = w->layered ? w->alpha : 255;
+    std::vector<u32> row(w->by_alpha() ? size_t(r.width()) : 0);
     for (i32 y = r.top; y < r.bottom; ++y) {
         const u32* from = w->surf + size_t(y - wr.top) * w->surf_w - wr.left;
         u32* to = out + size_t(y) * g_to.w;
         i32 x = r.left;
+        if (!row.empty()) {  // where nothing was drawn there is nothing, and the frame has no alpha
+            const Rect& c = w->client();
+            const bool inside = y >= c.top && y < c.bottom;
+            for (i32 i = r.left; i < r.right; ++i)
+                row[size_t(i - r.left)] = !inside || i < c.left || i >= c.right ? from[i] | 0xFF000000 : from[i] == kUndrawn ? 0 : from[i];
+            from = row.data() - r.left;
+        }
         if (!colorkey && !premul && alpha == 255) {
             std::memcpy(to + x, from + x, size_t(r.right - x) * 4);
             continue;
@@ -553,7 +559,7 @@ void show_layers(Window* w, const Rect& r0) {
 Rect visible_frame(Window* w) {
     const u32 s = w->style();
     if ((s & WS_CAPTION) != WS_CAPTION || (s & (WS_MINIMIZE | WS_MAXIMIZE)) ||
-        w->layered || w->has_shape || w->server_proc || w->own_picture || see_through(w) || w->view_w) return {};
+        !w->opaque_frame() || w->has_shape || w->server_proc || w->own_picture || see_through(w) || w->view_w) return {};
     Rect r = w->rect(), c = w->client();
     if (c.empty() || r.width() < dp(32) || r.height() < dp(32)) return {};
     const i32 inset = std::max(0, frame_width(w) - 1);
@@ -564,7 +570,8 @@ Rect visible_frame(Window* w) {
 }
 
 void opaque_window(Window* w, const Rect& r) {
-    copy_window(w, r);
+    if (w->by_alpha()) blend_window(w, r);
+    else copy_window(w, r);
     show_glass(w, r);
     // A WS_EX_NOREDIRECTIONBITMAP window with a DirectComposition overlay has no GDI redirection
     // bitmap; use DWM's backdrop colour (matching draw_glass) so transparent swapchain pixels never
@@ -604,15 +611,16 @@ float frame_distance(const Rect& b, int x, int y, int radius) {
     return std::sqrt((dx - 0.5f) * (dx - 0.5f) + (dy - 0.5f) * (dy - 0.5f)) - radius;
 }
 
-void compose_frame(Window* w, const Rect& b, const Rect& clip) {
-    const int radius = dp(8), drop = dp(5), reach = dp(20);
-    const u32 line = w->nc_active ? 0x737373 : 0xA8A8A8;
-    const int strength = w->nc_active ? 66 : 35;
+template<class Paint>
+void compose_frame(bool active, const Rect& b, const Rect& clip, Paint paint) {
+    const int radius = std::min({dp(8), b.width() / 2, b.height() / 2}), drop = dp(5), reach = dp(20);
+    const u32 line = active ? 0x737373 : 0xA8A8A8;
+    const int strength = active ? 66 : 35;
     const Rect body = intersect(b, clip);
     const Rect center{b.left + radius, b.top + radius, b.right - radius, b.bottom - radius};
     if (!body.empty() && body.top >= center.top && body.bottom <= center.bottom &&
         clip.left > b.left && clip.right < b.right) {
-        opaque_window(w, body);
+        paint(body);
         return;
     }
 
@@ -626,7 +634,7 @@ void compose_frame(Window* w, const Rect& b, const Rect& clip) {
             for (int x = body.left; x < std::min(body.right, center.left); ++x) corners.push_back(row[x]);
             for (int x = std::max(body.left, center.right); x < body.right; ++x) corners.push_back(row[x]);
         }
-        opaque_window(w, body);
+        paint(body);
     }
     size_t at = 0;
     for (int y = clip.top; y < clip.bottom; ++y) {
@@ -679,13 +687,282 @@ bool awaits_picture(Window* w) {
     return blank;
 }
 
+// Geometry sampled from a 960 x 540 test window on Windows 11 build 26300.
+// Fractions of the journey at equal time intervals. Size changes have a fast
+// middle, whereas the trip to the taskbar accelerates almost to the end.
+enum class Motion { Still, Open, Close, Resize, Minimize, Restore };
+
+float progress(Motion kind, u64 elapsed, bool dropdown) {
+    auto sample = [elapsed](int duration, std::initializer_list<float> points) {
+        if (elapsed >= u64(duration)) return 1.f;
+        float pos = float(elapsed) * (points.size() - 1) / duration;
+        int i = int(pos);
+        auto p = points.begin() + i;
+        return p[0] + (p[1] - p[0]) * (pos - i);
+    };
+    if (dropdown)
+        return kind == Motion::Close ? sample(90, {0, .08f, .28f, .58f, 1})
+                                     : sample(140, {0, .3f, .55f, .74f, .88f, .97f, 1});
+    switch (kind) {
+    case Motion::Open: return sample(200, {0, .34f, .57f, .74f, .85f, .93f, .97f, .99f, 1});
+    case Motion::Close: return sample(100, {0, .08f, .24f, .52f, 1});
+    case Motion::Resize: return sample(300, {0, .004f, .014f, .035f, .08f, .19f, .62f, .84f, .92f, .96f, .985f, .996f, 1});
+    case Motion::Minimize: return sample(200, {0, .002f, .01f, .027f, .06f, .13f, .25f, .43f, .68f, 1});
+    case Motion::Restore: return sample(180, {0, .38f, .60f, .74f, .84f, .91f, .96f, .99f, 1});
+    default: return 1;
+    }
+}
+
+Rect inset_picture(Rect b, int percent) {
+    int dx = b.width() * percent / 200, dy = b.height() * percent / 200;
+    return {b.left + dx, b.top + dy, b.right - dx, b.bottom - dy};
+}
+
+Rect task_icon(Window* w, Rect b) {
+    const Rect work = work_area();
+    int x = (work.left + work.right) / 2, y = (work.bottom + g_to.h) / 2;
+    u16 atom;
+    if (nt_success(atom_find(global_atoms(), u"PocketNT.TaskbarIcon", atom))) {
+        auto it = w->props.find(atom);
+        if (it != w->props.end()) {
+            x = std::clamp(int(it->second & 65535), 0, g_to.w);
+            y = std::clamp(int(it->second >> 16 & 65535), 0, g_to.h);
+        }
+    }
+    int dx = dp(8), dy = std::max(1, dx * b.height() / std::max(1, b.width()));
+    return {x - dx, y - dy, x + dx, y + dy};
+}
+
+// Owned only by the session host. No guest surface or Window pointer is
+// retained across frames: destruction can free both before the next tick.
+struct Picture {
+    Rect source, from, to, box;
+    std::vector<u32> pixels;
+    Motion kind = Motion::Still;
+    u64 start = 0, below = 0;
+    bool minimized = false, maximized = false, active = false, seen = false;
+
+    bool dropdown = false, above = false;
+
+    Rect collapsed(Rect b) const {
+        if (above) b.top = b.bottom - 1;
+        else b.bottom = b.top + 1;
+        return b;
+    }
+
+    void begin(Motion next, Rect a, Rect b, u64 now) {
+        kind = next;
+        start = now;
+        box = from = a;
+        to = b;
+    }
+
+    void step(u64 now) {
+        float p = progress(kind, now - start, dropdown);
+        auto at = [p](int a, int b) { return int(std::lround(a + (b - a) * p)); };
+        box = {at(from.left, to.left), at(from.top, to.top), at(from.right, to.right), at(from.bottom, to.bottom)};
+        if (p >= 1) kind = Motion::Still;
+    }
+
+    void draw(Rect clip) const {
+        if (dropdown) {
+            // Reveal rows at their real size, without changing the control's
+            // layout, item positions or mouse capture.
+            clip = intersect(clip, intersect(box, source));
+            if (clip.empty()) return;
+            for (int y = clip.top; y < clip.bottom; ++y)
+                std::memcpy(frame_pixels() + size_t(y) * g_to.w + clip.left,
+                            pixels.data() + size_t(y - source.top) * source.width() + (clip.left - source.left),
+                            size_t(clip.width()) * 4);
+            return;
+        }
+        // Pixel-centred bilinear sampling keeps text stable during small changes in scale.
+        auto coord = [](int i, int src, int dst) {
+            return std::clamp(int((2LL * i + 1) * src * 128 / dst) - 128, 0, (src - 1) * 256);
+        };
+        int width = source.width(), height = source.height();
+        std::vector<int> columns(size_t(clip.width()));
+        for (int x = clip.left; x < clip.right; ++x)
+            columns[x - clip.left] = coord(x - box.left, width, box.width());
+        for (int y = clip.top; y < clip.bottom; ++y) {
+            int v = coord(y - box.top, height, box.height());
+            auto a = pixels.data() + size_t(v >> 8) * width;
+            auto b = (v >> 8) + 1 < height ? a + width : a;
+            u32* out = frame_pixels() + size_t(y) * g_to.w;
+            for (int x = clip.left; x < clip.right; ++x) {
+                int u = columns[x - clip.left];
+                int i = u >> 8, j = std::min(i + 1, width - 1);
+                out[x] = mix(mix(b[j], b[i], u & 255), mix(a[j], a[i], u & 255), v & 255);
+            }
+        }
+    }
+};
+
+std::map<u64, Picture> pictures;
+bool moving = false;
+
+void update_motion(Rect& dirty) {
+    static std::vector<u32> scratch;
+    static int width = 0, height = 0;
+    const Rect screen{0, 0, g_to.w, g_to.h};
+    moving = false;
+    const bool resized = width && (width != g_to.w || height != g_to.h);
+    if (!ready() || !width || resized) {
+        pictures.clear();
+        std::vector<u32>().swap(scratch);
+        width = g_to.w;
+        height = g_to.h;
+        if (!ready()) return;
+    }
+    const u64 now = now_ms();
+    const Rect changed = dirty;
+    for (auto& [id, p] : pictures) p.seen = false;
+    // Budget three screens for visible images, in foreground order.
+    size_t budget = std::min<size_t>(3ull * width * height, 12u << 20);
+    for (Window* w = desktop()->first_child(); w; w = w->next()) {
+        if (!w->visible() || w->destroying || w->server_proc || view_of(w) || !w->opaque_frame() || w->has_shape || w->still ||
+            shells_own(w) || see_through(w)) continue;
+        const bool list = w->cls && w->cls->name == u"ComboLBox";
+        if (!list && ((w->style() & WS_CAPTION) != WS_CAPTION || (w->exstyle() & (WS_EX_TOOLWINDOW | 0x08000000)))) continue;
+        bool mini = w->style() & WS_MINIMIZE, maxi = w->style() & WS_MAXIMIZE;
+        auto& p = pictures[w->hwnd];
+        p.seen = true;
+        if (mini) {
+            if (!p.minimized && !p.pixels.empty()) p.begin(Motion::Minimize, p.box, task_icon(w, p.box), now);
+            p.minimized = true;
+            continue;
+        }
+        if (!w->surf) continue;
+        Rect b = visible_frame(w);
+        if (b.empty()) b = w->rect();
+        b = intersect(b, screen);
+        size_t count = size_t(b.width()) * b.height();
+        const Rect wr = w->rect();
+        if (b.empty() || (!list && (b.width() < dp(32) || b.height() < dp(32))) || count > budget ||
+            b.right - wr.left > w->surf_w || b.bottom - wr.top > w->surf_h) {
+            if (p.kind != Motion::Still) dirty = unite(dirty, shadow_bounds(p.box));
+            // Eviction or a move off-screen must not look like another launch.
+            p.kind = Motion::Still;
+            p.source = p.box = b;
+            p.maximized = maxi;
+            p.minimized = false;
+            std::vector<u32>().swap(p.pixels);
+            continue;
+        }
+        budget -= count;
+        p.below = w->next() ? w->next()->hwnd : 0;
+        p.active = w->nc_active;
+        bool first = p.source.empty();
+        bool moved = first || p.source.left != b.left || p.source.top != b.top ||
+                     p.source.right != b.right || p.source.bottom != b.bottom;
+        p.dropdown = list;
+        if (resized || (!first && p.pixels.empty() && !p.minimized)) p.box = b;
+        else if (list && (first || p.kind == Motion::Close)) {
+            // The focus can be the combo's edit child. The edge touching
+            // the control stays fixed when the list opens above it.
+            Queue* q = find_queue(w->tid);
+            Window* focus = q ? window(q->focus) : nullptr;
+            p.above = focus && focus != w && b.bottom <= focus->rect().top + dp(2);
+            p.begin(Motion::Open, first || moved ? p.collapsed(b) : p.box, b, now);
+        }
+        else if (p.kind == Motion::Close || (p.minimized && p.kind == Motion::Minimize))
+            p.begin(Motion::Restore, p.box, b, now);
+        else if (p.minimized) p.begin(Motion::Restore, task_icon(w, b), b, now);
+        else if (first) p.begin(Motion::Open, inset_picture(b, 12), b, now);
+        else if (maxi != p.maximized) p.begin(Motion::Resize, p.box, b, now);
+        else if (moved && p.kind == Motion::Resize) p.to = b;
+        else if (moved) {
+            dirty = unite(dirty, shadow_bounds(p.box));
+            p.kind = Motion::Still;
+            p.box = b;
+        }
+        p.minimized = false;
+        p.maximized = maxi;
+        // Render through the normal glass and overlay paths in screen coordinates.
+        // Refresh only damaged pixels, never copy the desktop or an occluding window.
+        Rect part = moved || p.pixels.empty() ? b : intersect(changed, b);
+        if (!part.empty()) {
+            const u32* src = w->surf + size_t(part.top - wr.top) * w->surf_w + (part.left - wr.left);
+            int stride = w->surf_w;
+            if (w->overlays || has_layers(w) || !glass_region(w).empty()) {
+                scratch.resize(size_t(width) * height);
+                auto saved = std::exchange(g_to.pixels, scratch.data());
+                opaque_window(w, part);
+                if (has_layers(w)) show_layers(w, part);
+                g_to.pixels = saved;
+                src = scratch.data() + size_t(part.top) * width + part.left;
+                stride = width;
+            }
+            if (count > p.pixels.capacity() || count < p.pixels.capacity() / 2)
+                std::vector<u32>(count).swap(p.pixels);
+            else p.pixels.resize(count);
+            for (int y = part.top; y < part.bottom; ++y)
+                std::memcpy(p.pixels.data() + size_t(y - b.top) * b.width() + (part.left - b.left),
+                            src + size_t(y - part.top) * stride, size_t(part.width()) * 4);
+        }
+        p.source = b;
+    }
+    for (auto it = pictures.begin(); it != pictures.end();) {
+        Picture& p = it->second;
+        if (!p.seen) {
+            Window* w = window(it->first);
+            if (w && w->visible() && !w->destroying) {
+                // Switching to a separate view or a different surface type.
+                if (p.kind != Motion::Still) dirty = unite(dirty, shadow_bounds(p.box));
+                it = pictures.erase(it);
+                continue;
+            }
+        }
+        if (!p.seen && !p.minimized && !p.pixels.empty() && p.kind != Motion::Close)
+            p.begin(Motion::Close, p.box, p.dropdown ? p.collapsed(p.box) : inset_picture(p.box, 5), now);
+        if (p.kind != Motion::Still) {
+            dirty = unite(dirty, shadow_bounds(p.box));
+            auto kind = p.kind;
+            p.step(now);
+            if (std::getenv("POCKETNT_TRACE_MOTION"))
+                logf("[motion] %llx %d %llu %d %d %d %d", (unsigned long long)it->first, int(kind),
+                     (unsigned long long)(now - p.start), p.box.left, p.box.top, p.box.right, p.box.bottom);
+            dirty = unite(dirty, shadow_bounds(p.box));
+            if (p.kind != Motion::Still) moving = true;
+            else if (p.minimized) {
+                std::vector<u32>().swap(p.pixels);
+                // Without a shell Windows leaves a minimized caption on the desktop.
+                if (Window* w = window(it->first)) dirty = unite(dirty, intersect(screen, w->rect()));
+            }
+        }
+        if (!p.seen && p.kind == Motion::Still) it = pictures.erase(it);
+        else ++it;
+    }
+    dirty = intersect(dirty, screen);
+}
+
 void compose(const Rect& dirty) {
     Rects left{dirty};
-    struct Later { Window* w; Rects r; Rect frame; };
+    struct Later { Window* w; Rects r; Rect frame; Picture* image = nullptr; };
     std::vector<Later> later;
+    // Departing windows may already be gone or at the bottom of the Z order.
+    // Insert their last image just above their former neighbour.
+    auto departing = [&](u64 below) {
+        if (g_to.view || !moving) return;
+        for (auto& [id, p] : pictures) {
+            if (p.kind != Motion::Close && p.kind != Motion::Minimize) continue;
+            if (p.below == below || (!below && !window(p.below)))
+                later.push_back({nullptr, intersect_with(left, shadow_bounds(p.box)), p.box, &p});
+        }
+    };
     if (ready()) {
         for (Window* w = desktop()->first_child(); w && !left.empty(); w = w->next()) {
+            departing(w->hwnd);
             if (!w->visible() || !w->surf || w->destroying || view_of(w) != g_to.view) continue;
+            if (!g_to.view && moving) {
+                auto it = pictures.find(w->hwnd);
+                if (it != pictures.end() && it->second.kind != Motion::Still) {
+                    auto& p = it->second;
+                    if (p.kind != Motion::Minimize && p.kind != Motion::Close)
+                        later.push_back({w, intersect_with(left, shadow_bounds(p.box)), p.box, &p});
+                    continue;
+                }
+            }
             if (w->layered && !(w->layered & 8)) continue;  // not told how to look yet
             if (awaits_picture(w)) continue;
             if (Rect b = visible_frame(w); !b.empty()) {
@@ -693,10 +970,10 @@ void compose(const Rect& dirty) {
                 if (area.empty()) continue;
                 later.push_back({w, std::move(area), b});
                 // Leave the background available beneath the corners and shadow.
-                subtract(left, Rect{b.left, b.top + dp(8), b.right, b.bottom - dp(8)});
+                if (!w->by_alpha()) subtract(left, Rect{b.left, b.top + dp(8), b.right, b.bottom - dp(8)});
                 continue;
             }
-            if (!w->layered && !see_through(w) && !g_to.view)
+            if (!w->layered && !see_through(w) && !w->by_alpha() && !g_to.view)
                 for (int side : {0, 1})
                     if (const Rect beside = beside_maximized(w, side); !beside.empty())
                         for (const Rect& r : intersect_with(left, beside)) {
@@ -706,7 +983,7 @@ void compose(const Rect& dirty) {
             Rects mine = intersect_with(left, w->rect());
             if (mine.empty()) continue;
             if (w->has_shape) mine = intersect_all(mine, shifted(Rects(w->shape.begin(), w->shape.end()), w->rect().left, w->rect().top));
-            if ((w->layered & ~0x88 && !((w->layered & 7) == 2 && w->alpha == 255)) || see_through(w) || visuals_alone(w)) {
+            if ((w->layered & ~0x88 && !((w->layered & 7) == 2 && w->alpha == 255)) || see_through(w) || visuals_alone(w) || w->by_alpha()) {
                 later.push_back({w, mine, {}});
                 continue;
             }
@@ -716,6 +993,7 @@ void compose(const Rect& dirty) {
             }
         }
     }
+    departing(0);
     const u32* bg = g_to.view ? nullptr : reinterpret_cast<const u32*>(display().background);
     for (const Rect& r : left)
         for (i32 y = r.top; y < r.bottom; ++y) {
@@ -726,7 +1004,13 @@ void compose(const Rect& dirty) {
     for (size_t i = later.size(); i-- > 0;)
         for (const Rect& r : later[i].r) {
             if (!later[i].frame.empty()) {
-                compose_frame(later[i].w, later[i].frame, r);
+                if (Picture* p = later[i].image) {
+                    if (p->dropdown) p->draw(r);
+                    else compose_frame(p->active, p->box, r, [&](Rect area) { p->draw(area); });
+                } else {
+                    Window* w = later[i].w;
+                    compose_frame(w->nc_active, later[i].frame, r, [&](Rect area) { opaque_window(w, area); });
+                }
                 continue;
             }
             if (has_layers(later[i].w)) {
@@ -778,7 +1062,8 @@ std::string escape(const std::u16string& s) {
     return out;
 }
 
-bool g_records = false;  // a program has recorded
+bool g_records = false;      // a program has recorded
+bool g_camera_perm = false;  // a program needs camera permission
 
 // Tells the desktop's display what else changed: the clipboard and the windows.
 struct Outside {
@@ -788,7 +1073,7 @@ struct Outside {
     };
     u32 clip = 0, notify_seq = 0;
     i32 count = -1;
-    bool records = false, shell = false;
+    bool records = false, camera_perm = false, shell = false;
     std::map<u64, Known> windows;
     std::map<std::pair<u64, u32>, u32> trays;
     void look(std::vector<std::string>& out) {
@@ -829,6 +1114,10 @@ struct Outside {
         if (g_records && !records) {
             records = true;
             out.push_back(numbers('a', {1}));
+        }
+        if (g_camera_perm && !camera_perm) {
+            camera_perm = true;
+            out.push_back(numbers('a', {2}));
         }
         Display& d = display();
         for (u32 i = 0; i < d.tray_count;) {
@@ -1100,6 +1389,60 @@ struct SoundProcess {
     }
 };
 
+struct CameraProcess {
+    camera::Shared* shared = nullptr;
+    pid_t pid = -1;
+    u64 started = 0;
+
+    bool playing() const { return pid > 0 && shared && shared->running.load(std::memory_order_acquire); }
+
+    void look(u64 now) {
+        if (!shared) {
+            void* p = mmap(nullptr, camera::kHeader, PROT_READ | PROT_WRITE, MAP_SHARED, kCameraFd, 0);
+            if (p == MAP_FAILED) return;
+            shared = static_cast<camera::Shared*>(p);
+        }
+        if (pid > 0 && kill(pid, 0) != 0) {
+            pid = -1;
+            shared->alive.store(0, std::memory_order_release);
+            shared->wanted.store(std::any_of(std::begin(shared->clients), std::end(shared->clients),
+                                             [](auto& c) { return c.pid.load(std::memory_order_acquire) && c.running.load(std::memory_order_acquire); }) ? 1 : 0,
+                                 std::memory_order_release);
+        }
+        // Only for a program that opens a camera: many, browsers above all, merely ask which ones there are.
+        if (!g_camera_perm)
+            g_camera_perm = std::any_of(std::begin(shared->clients), std::end(shared->clients),
+                                        [](auto& c) { return c.pid.load(std::memory_order_acquire) && c.running.load(std::memory_order_acquire); });
+        if (pid > 0 || !shared->wanted.load(std::memory_order_acquire) || now - started < 500) return;
+        started = now;
+        char self[512];
+        ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
+        if (n <= 0) return;
+        std::string dir(self, n);
+        dir.resize(dir.rfind('/') + 1);
+        std::string path;
+        for (const char* name : {"pntcamera", "libpntcamera.so"})
+            if (path.empty() && access((dir + name).c_str(), X_OK) == 0) path = dir + name;
+        if (path.empty()) {  // as on Linux and macOS: there are no cameras, and nobody has to wait for them
+            if (!shared->enum_ready.exchange(1)) logf("[camera] no pntcamera next to %s: no cameras", dir.c_str());
+            shared->wanted.store(0, std::memory_order_release);
+            return;
+        }
+        pid = fork();
+        if (pid) {
+            logf("[camera] spawned %s (pid %d)", path.c_str(), pid);
+            return;
+        }
+        prctl(PR_SET_PDEATHSIG, SIGKILL);
+        for (int s : {SIGCHLD, SIGPIPE}) signal(s, SIG_DFL);
+        int fd = fcntl(kCameraFd, F_DUPFD, 200);
+        dup2(fd, 3);
+        close_from(4);
+        execl(path.c_str(), "pntcamera", nullptr);
+        _exit(127);
+    }
+};
+
 // How often the time that programs read goes on. Each time wakes the phone's processor: every 4 ms only while there is
 // something to draw, as often as Windows does (64 times a second) while nothing happens, and less when nobody looks.
 constexpr u32 kTimeBusy = 4000, kTimeIdle = 15625, kTimeUnseen = 62500;
@@ -1231,6 +1574,7 @@ bool show_direct(std::vector<std::shared_ptr<Client>>& all, u32& last) {
     u32 last_direct_seq = 0;
     bool direct_waits = false;
     SoundProcess sounds;
+    CameraProcess cameras;
     ShmEvent* ev;
     {
         UserGuard g;
@@ -1305,7 +1649,8 @@ bool show_direct(std::vector<std::shared_ptr<Client>>& all, u32& last) {
                     }
                 }
             }
-            if ((seen_by_nobody && !display().reading) || desktop_held || blank) {
+            const bool defer = (seen_by_nobody && !display().reading && now_ms() >= display().captured_until) || desktop_held || blank;
+            if (defer) {
                 unseen = unite(unseen, dirty);
                 dirty = Rect{};
             } else {
@@ -1314,6 +1659,7 @@ bool show_direct(std::vector<std::shared_ptr<Client>>& all, u32& last) {
                 display().reading = 0;
             }
             g_to = {reinterpret_cast<u32*>(g_frame + kFrameHeader), g_w, g_h, 0};
+            if (!defer && (!dirty.empty() || moving)) update_motion(dirty);
             if (!dirty.empty()) {
                 if (ready()) {  // what is beside a maximized window goes with its last column
                     const Rect work = work_area();
@@ -1340,6 +1686,7 @@ bool show_direct(std::vector<std::shared_ptr<Client>>& all, u32& last) {
             h->height = static_cast<u32>(g_h);
             h->stride = static_cast<u32>(g_w * 4);
             h->frames.fetch_add(1, std::memory_order_release);
+            if (now_ms() < display().captured_until) display().captured.notify_all();
             // Not to one that does not know the frame's size yet.
             for (auto& c : all)
                 if (c->known && !c->view && !c->fresh) {
@@ -1384,7 +1731,7 @@ bool show_direct(std::vector<std::shared_ptr<Client>>& all, u32& last) {
         }
         if (!dirty.empty()) last_drawn = t;
         const bool asleep = !all.empty() && std::all_of(all.begin(), all.end(), [](auto& c) { return c->hidden.load(); }) && !sounds.playing() &&
-                            display().services == 3 && t - last_drawn >= 2000;
+                            !cameras.playing() && display().services == 3 && t - last_drawn >= 2000;
         g_time_step = asleep ? kTimeUnseen : t - last_drawn < 2000 ? kTimeBusy : kTimeIdle;
         if (t - last_reap >= (asleep ? 2000 : 500)) {
             last_reap = t;
@@ -1424,6 +1771,7 @@ bool show_direct(std::vector<std::shared_ptr<Client>>& all, u32& last) {
             }
         }
         sounds.look(t);
+        cameras.look(t);
         // Its process ends at once if the services it calls are not there yet.
         if (display().event_log == 1 && display().services == 3 && signalled(u"\\BaseNamedObjects\\SC_AutoStartComplete")) {
             display().event_log = 2;
@@ -1487,6 +1835,7 @@ bool show_direct(std::vector<std::shared_ptr<Client>>& all, u32& last) {
         if (!dirty.empty()) ::usleep(static_cast<useconds_t>(std::clamp<i64>(8000 - (now_us() - began), 1000, 8000)));
         else if (held) ::usleep(1000);  // not at once again for each thing that a program draws
         const u64 most = display().theme == 2 || display().services == 2 || logon > 0 || scheduler > 0 || manager > 0 || present > 0 ? 10 : unwritten && path ? 50 : asleep ? 1000 : 250;
+        if (moving && !dirty.empty()) continue;
         ev->wait(seen, std::exchange(direct_waits, false) ? 4 : blank ? std::min(blank, most) : most);
     }
 }
@@ -1575,14 +1924,43 @@ void take_line(const std::string& line, Client* from = nullptr) {
     }
     if (line[0] == 'j') return input_line(line);  // a controller is there before the desktop is
     if (line[0] == 'N') {
-        std::thread([network = std::strtoull(line.c_str() + 1, nullptr, 10)] { network_changed(network); }).detach();  // it waits for a service
+        // N <Android's number> [<its IPv4 gateway>]. It waits for a service.
+        char* rest = nullptr;
+        const u64 network = std::strtoull(line.c_str() + 1, &rest, 10);
+        in_addr gateway{};
+        while (*rest == ' ') ++rest;
+        std::string at(rest);
+        while (!at.empty() && static_cast<u8>(at.back()) <= ' ') at.pop_back();
+        if (inet_pton(AF_INET, at.c_str(), &gateway) != 1) gateway.s_addr = 0;
+        std::thread([network, to = gateway.s_addr] { network_changed(network, to); }).detach();
         return;
     }
     if (line[0] == 'B') {
         unsigned state;
-        if (std::sscanf(line.c_str(), "B %u", &state) == 1 && state < 4096 && (state & 255) <= 100) {
+        if (std::sscanf(line.c_str(), "B %u", &state) == 1 && state < 8192 && (state & 255) <= 100) {
             display().battery = state;
             power_changed();
+        }
+        return;
+    }
+    if (line[0] == 'S') {
+        unsigned flags = 0, net_type = 0, net_bars = 0, brightness = 50;
+        if (std::sscanf(line.c_str(), "S %u %u %u %u", &flags, &net_type, &net_bars, &brightness) == 4) {
+            size_t t1 = line.find('\t');
+            size_t t2 = t1 != std::string::npos ? line.find('\t', t1 + 1) : std::string::npos;
+            std::string net_d = t1 != std::string::npos
+                ? line.substr(t1 + 1, t2 != std::string::npos ? t2 - t1 - 1 : std::string::npos) : "";
+            std::string bt_d = t2 != std::string::npos ? line.substr(t2 + 1) : "";
+            UserGuard g;
+            auto& p = display().phone;
+            p.flags = flags;
+            p.net_type = net_type;
+            p.net_bars = std::min(net_bars, 4u);
+            p.brightness = std::min(brightness, 100u);
+            std::memset(p.net_detail, 0, sizeof p.net_detail);
+            std::memcpy(p.net_detail, net_d.data(), std::min(net_d.size(), sizeof(p.net_detail) - 1));
+            std::memset(p.bt_detail, 0, sizeof p.bt_detail);
+            std::memcpy(p.bt_detail, bt_d.data(), std::min(bt_d.size(), sizeof(p.bt_detail) - 1));
         }
         return;
     }
@@ -1593,7 +1971,7 @@ void take_line(const std::string& line, Client* from = nullptr) {
         return;
     }
     if (!ready()) {
-        if (line[0] == 'p' || line[0] == 'I') {
+        if (line[0] == 'p' || line[0] == 'P' || line[0] == 'I') {
             std::lock_guard lk(g_held_mu);
             g_held_clip = line;
         }
@@ -1604,7 +1982,7 @@ void take_line(const std::string& line, Client* from = nullptr) {
         std::lock_guard lk(g_held_mu);
         std::swap(held, g_held_clip);
     }
-    if (!held.empty() && line[0] != 'p' && line[0] != 'I') input_line(held);
+    if (!held.empty() && line[0] != 'p' && line[0] != 'P' && line[0] != 'I') input_line(held);
     if (line[0] == 'x') {
         UserGuard g;
         if (Window* w = window(std::strtoull(line.c_str() + 1, nullptr, 10))) post_message(w, 0x112 /*WM_SYSCOMMAND*/, 0xF060 /*SC_CLOSE*/, 0);

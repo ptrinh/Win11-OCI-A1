@@ -30,6 +30,7 @@
 
 #include "boot.hpp"
 #include "hardware.hpp"
+#include "hive_cell.hpp"
 #include "hostgpu.hpp"
 #include "hostinfo.hpp"
 #include "log.hpp"
@@ -81,13 +82,7 @@ public:
 
     // The cell's data (after the size field) and its usable length, or nullptr when out of range.
     const u8* cell(u32 off, u32* len = nullptr) const {
-        u64 at = 0x1000ull + off;
-        if (off == 0xFFFFFFFF || at + 4 > size_) return nullptr;
-        int32_t sz = static_cast<int32_t>(u32at(at));
-        u32 n = static_cast<u32>(sz < 0 ? -sz : sz);
-        if (n < 4 || at + n > size_) return nullptr;
-        if (len) *len = n - 4;
-        return base_ + at + 4;
+        return hive_cell(base_, size_, off, len);
     }
 
     bool big_data() const { return minor_ >= 4; }
@@ -602,8 +597,9 @@ void compact_journal(const std::string& path, const std::u16string& user_sid) {
     auto num = [&](size_t at) { return rd<u32>(in.data(), static_cast<u32>(at)); };
     // Compact earlier so child processes do not replay thousands of stale journal records on startup.
     const bool with_later = num(0) == kCompacted && num(16) == 4 && num(20) == 2;  // 1 up to 0.2.12
-    // Every process reads what has been added since, so of a large one (Office, Visual Studio) it may not be as much again.
-    if (with_later && got < num(4) + std::min<u64>(num(4), 16u << 20) + (64u << 10)) return;
+    // Every process reads what has been added since, and where that deletes a key whose records wait, those as well: 15 MB in which
+    // Office took back what it had written made each start of a program 1.7 s longer.
+    if (with_later && got < num(4) + std::min<u64>(num(4), 2u << 20) + (64u << 10)) return;
     if (!with_later && got < (64u << 10)) return;
 
     struct Record {
@@ -1222,9 +1218,11 @@ static void fix_service(RegNode& n) {
         strip_builtin_dependencies(v.data);
         // These end without the resource policies and the events that others give out, which always run on Windows or start when
         // somebody looks for their interface. Here they run only when they are needed.
+        // The Task Scheduler asks the User Manager who is logged on before it starts a task of the user; as a service it is not
+        // the one that starts it (alpc_user_manager), and the task never ran (0x41303).
         const std::u16string who = upcase(n.name);
         const std::u16string_view more = who == u"BITS"       ? std::u16string_view(u"BrokerInfrastructure\0UserManager\0", 33)
-                                         : who == u"SCHEDULE" ? std::u16string_view(u"BrokerInfrastructure\0SystemEventsBroker\0TimeBrokerSvc\0", 54)
+                                         : who == u"SCHEDULE" ? std::u16string_view(u"BrokerInfrastructure\0SystemEventsBroker\0TimeBrokerSvc\0UserManager\0", 66)
                                                               : std::u16string_view();
         auto* p = reinterpret_cast<const u8*>(more.data());
         v.data.insert(v.data.begin(), p, p + more.size() * 2);
@@ -1244,11 +1242,20 @@ static void fix_service(RegNode& n) {
 }
 
 // What programs scroll with: Windows' own hears from the window manager where it is, ours (driver/ui) does without.
-static void fix_tracker(RegNode& n) {
+// And with what they record the screen: Windows' own has the window manager and a service do it, ours (driver/capture) reads the pictures itself.
+static const char16_t* own_class(const std::u16string& name) {
+    if (name.size() < 40) return nullptr;  // most are
+    if (same_name(name, u"Windows.UI.Composition.Interactions.InteractionTracker")) return u"pntui.dll";
+    for (const char16_t* n : {u"Windows.Graphics.Capture.GraphicsCaptureSession", u"Windows.Graphics.Capture.GraphicsCaptureItem",
+                              u"Windows.Graphics.Capture.Direct3D11CaptureFramePool", u"Windows.Graphics.Capture.GraphicsCaptureAccess"})
+        if (same_name(name, n)) return u"pntcapture.dll";
+    return nullptr;
+}
+static void fix_class(RegNode& n, const char16_t* library) {
     for (auto& v : n.values) {
         if (upcase(v.name) != u"DLLPATH") continue;
         std::u16string path(reinterpret_cast<const char16_t*>(v.data.data()), v.data.size() / 2);
-        path = path.substr(0, path.rfind(u'\\') + 1) + u"pntui.dll" + u'\0';
+        path = path.substr(0, path.rfind(u'\\') + 1) + library + u'\0';
         auto* p = reinterpret_cast<const u8*>(path.data());
         v.data.assign(p, p + path.size() * 2);
     }
@@ -1444,7 +1451,7 @@ static void load_hive(RegNode& n) {
             }
         }
     }
-    if (same_name(n.name, u"Windows.UI.Composition.Interactions.InteractionTracker")) fix_tracker(n);
+    if (const char16_t* library = own_class(n.name)) fix_class(n, library);
     if (flags & nk::SymLink) {
         for (auto& v : n.values) {
             if (upcase(v.name) == u"SYMBOLICLINKVALUE" && v.type == reg::REG_LINK) {
@@ -2430,6 +2437,12 @@ void registry_init(const std::string& root, const std::u16string& user_sid) {
     set_dword(*chrome, u"DefaultBrowserSettingEnabled", 0);
     set_dword(*chrome, u"RendererAppContainerEnabled", 0);
     set_dword(*chrome, u"BackgroundModeEnabled", 0);
+    // Office signs in through Windows' account broker on every Windows 10 and 11, and only asks for the version. The broker is a
+    // packaged app that does not run here, and all that Office says is "something went wrong" [4wp0s]. With this setting of
+    // its own it shows Microsoft's page itself, as it does on older versions. It reads it from the person's registry only.
+    RegNode* office = &their;
+    for (const char16_t* k : {u"Microsoft", u"Office", u"16.0", u"Common", u"ExperimentEcs", u"Overrides"}) office = &ensure(*office, k, false);
+    if (const char16_t* gate = u"Microsoft.Office.Identity.TestGate.DisableBrokerForOneAuth"; !reg_value(*office, gate)) set_sz(*office, gate, u"true");
 
     // What Windows writes here as it starts. Installers read it to choose their files, letter by letter.
     RegNode* vars = system.get();

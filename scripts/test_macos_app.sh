@@ -50,8 +50,9 @@ explorer() {  # the desktop, Explorer, and the end
 typing() {  # keys, text of an input method, and what the shutdown does with what is not saved
     start && notepad || return
     tell key 4 131072 H; tell key 34 0 i
+    tell key 37 524352 @; tell key 94 0 _  # the right Option key, and a key that only Japanese keyboards have
     tell mark ni; tell "type  你好"
-    save_as 'C:\t.txt' && tell quit && ends 20 && [ "$(now_in 'type C:\t.txt')" = "Hi 你好" ]
+    save_as 'C:\t.txt' && tell quit && ends 20 && [ "$(now_in 'type C:\t.txt')" = "Hi@_ 你好" ]
 }
 asks() {  # Windows does not end while a program asks
     start && notepad || return
@@ -66,6 +67,28 @@ clipboard() {  # both ways, with one that only the test has
     tell paste && until_line '^clipboard one \\ two|three ü 你好$' 3 || return
     tell key 6 1048576 z; sleep 0.5; save_as 'C:\c.txt'; tell quit; ends 20
 }
+files() {  # copied in the Finder, pasted in File Explorer: a file and a folder
+    mkdir -p "$work/from/folder"; echo one >"$work/from/one-ü-你好.txt"; echo two >"$work/from/folder/two.txt"
+    start && now_in 'md C:\t' && tell 'run explorer.exe|C:\t' && until_line 'explorer.exe.*	t$' 20 && sleep 3 || return
+    tell "files $work/from/one-ü-你好.txt|$work/from/folder"; tell front; sleep 0.5; tell key 9 1048576 v; sleep 4
+    [ "$(now_in 'type C:\t\one-ü-你好.txt C:\t\folder\two.txt 2>nul')" = "one
+two" ] && tell quit && ends 20
+}
+ansi() {  # text of a program without Unicode, in the code page of this Windows: of these letters those that it has
+    cat >"$work/ansi.ps1" <<'END'
+Add-Type -AssemblyName System.Windows.Forms
+$a = [Text.Encoding]::Default; $t = 'ansi '
+foreach ($c in 0xE9, 0x4F60, 0x597D, 0x42F, 0x3A9, 0xE01) { if ($a.GetString($a.GetBytes([string][char]$c)) -ceq [char]$c) { $t += [char]$c } }
+$d = New-Object Windows.Forms.DataObject
+$d.SetData('Text', $false, $t)
+[Windows.Forms.Clipboard]::SetDataObject($d, $true)
+[IO.File]::WriteAllText("$PSScriptRoot\ansi.txt", $t)
+END
+    start && tell copy none && tell front && tell "run powershell.exe|-Sta|-ExecutionPolicy|Bypass|-File|Z:${work//\//\\}\\ansi.ps1" || return
+    for ((i = 0; i < 200; i++)); do [ -s "$work/ansi.txt" ] && break; sleep 0.1; done
+    sleep 1; tell paste && until_line '^clipboard ansi ' 3 && grep -qxF "clipboard $(cat "$work/ansi.txt")" "$work/out" || { grep '^clipboard' "$work/out"; cat "$work/ansi.txt"; return 1; }
+    tell quit; ends 20
+}
 size() {  # the desktop has the size of the window, also after nobody has seen it for a while
     start && tell size 1000 700 && until_line '^< k 0 0 2000 1400' && tell seen 0 && sleep 1 && tell size 900 650 && tell seen 1 && until_line '^< k 0 0 1800 1300' &&
         sleep 1 && tell save "$work/size.png" && until_line 'save ok' && [ "$(sips -g pixelWidth -g pixelHeight "$work/size.png" | awk '/pixel/ { print $2 }' | xargs)" = "1800 1300" ] && tell quit && ends 20
@@ -79,6 +102,11 @@ opens() {  # a file of the Mac
     start && tell "run pntshell.exe|open|Z:${work//\//\\}\\a b.cmd" && sleep 4 && tell quit && ends 20 && [ "$(now_in 'type C:\opened.txt')" = opened ]
 }
 
+pointer() {  # one that a program brings itself: in the Registry Editor, over the line between its two halves
+    start && tell size 1000 600 && tell run regedit.exe && until_line '^< n [1-9]' && sleep 3 || return
+    for ((x = 100; x < 900; x += 4)); do tell send m $x 300 0; sleep 0.03; ! grep -q '^< r ' "$work/out" || break; done
+    sleep 0.3; tell pointer; until_line '^pointer 32 x 32 at 1[4-6] 1[1-3]' && tell quit && ends 20
+}
 sleeps() {  # as after the Mac has slept: nothing has run for a minute, and the machine's clock is an hour late
     printf '@echo off\r\n:a\r\necho %%time%%> C:\\now.txt\r\nping -n 2 127.0.0.1 >nul\r\ngoto a\r\n' >"$work/clock.cmd"
     start && notepad && tell "run cmd.exe|/c|Z:${work//\//\\}\\clock.cmd" && tell type before && sleep 2 && tell late 3600 && sleep 3 || return
@@ -100,7 +128,7 @@ updates() {  # one that is newer is told of, not the same version
     unset POCKETNT_PRETEND_LATEST
 }
 
-[ $# -gt 0 ] || set -- explorer explorer explorer explorer explorer typing asks clipboard size restart opens updates sleeps
+[ $# -gt 0 ] || set -- explorer explorer explorer explorer explorer typing asks clipboard files ansi size restart opens pointer updates sleeps
 for t; do
     from=$SECONDS
     if $t; then echo "ok   $t ($((SECONDS - from)) s)"; ((passed++)); else
