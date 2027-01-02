@@ -22,6 +22,7 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <set>
 #include <thread>
 
 #include "image.hpp"
@@ -365,12 +366,39 @@ void add(const Wim& wim, const char* index, const std::string& out, const std::s
     unpack(root, wim, out);
 }
 
+// Some files of Windows have several names, as the libraries of .NET do in the GAC and beside the runtime, and the image says which.
+// They get them here too, where the file system and the system allow hard links. Android does not let apps make them: there each name
+// gets a copy. This takes the further names out of `files`.
+std::vector<std::pair<const Output*, std::string>> further_names(std::vector<std::unique_ptr<Output>>& files, const std::string& out) {
+    std::vector<std::pair<const Output*, std::string>> names;
+    const std::string one = out + "/.pntsetup-1", two = out + "/.pntsetup-2";
+    unlink(two.c_str());
+    const int fd = open(one.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
+    if (fd >= 0) close(fd);
+    const bool can = fd >= 0 && link(one.c_str(), two.c_str()) == 0;
+    unlink(one.c_str());
+    unlink(two.c_str());
+    if (!can) return names;
+    std::map<u64, const Output*> first;
+    std::set<const Node*> seen;
+    std::erase_if(files, [&](auto& f) {
+        // What the root has in two places and the image in one, as the user's folder, is not one file.
+        if (!f->node->link || !f->size || !seen.insert(f->node).second) return false;
+        const auto [it, fresh] = first.try_emplace(f->node->link, f.get());
+        if (fresh || !(it->second->node->hash == f->node->hash)) return false;
+        names.emplace_back(it->second, f->path);
+        return true;
+    });
+    return names;
+}
+
 void unpack(const Entry& root, const Wim& wim, const std::string& out, bool resume, const std::string& base) {
     std::vector<std::unique_ptr<Output>> files;
     lay_out(root, out, wim, files);
     if (resume) std::erase_if(files, [&](auto& f) {
         return whole(f->path, f->size, f->node->hash) || (!base.empty() && whole(base + f->path.substr(out.size()), f->size, f->node->hash));
     });
+    const auto names = further_names(files, out);
     u64 total = 0;
     for (auto& f : files) total += f->size;
     struct statvfs fs{};
@@ -407,6 +435,10 @@ void unpack(const Entry& root, const Wim& wim, const std::string& out, bool resu
     });
     for (auto& f : files)
         if (f->left) fail("The image is damaged: %s is not whole.", f->node->name.c_str());
+    for (auto& [f, name] : names) {
+        unlink(name.c_str());
+        if (link(f->path.c_str(), name.c_str()) != 0) fail("%s cannot be made: %s.", name.c_str(), std::strerror(errno));
+    }
 }
 
 // Compares by SHA-1 every file below `dir` that the image has too.
