@@ -27,6 +27,22 @@ updates that reached that viewer. Processor time is in per cent of one core.
 | Disk afterwards | 7.6 GB: `Windows` 5.9 GB, `Program Files (x86)` (Edge) 1.1 GB |
 | What the image itself is | 1.27 GB unpacked, with no file of Windows |
 
+*Hard links* (2027-01-02, one installation of each kind, on ext4). `pntsetup` now gives a file that has
+several names in Microsoft's image these names here, too, instead of a copy for each: mostly .NET's
+libraries. And Edge's folder `ResiliencyLinks`, which holds most of Edge's data a second time, becomes
+second names of the same files; in the image they are copies. Only a new installation gets this.
+
+| `rootfs` right after the installation (`du -sm`) | |
+| --- | --- |
+| Each name a file of its own, as before | 6978 MB |
+| The names that the image has (1266 names) | 6644 MB |
+| With Edge's (2126 names) | 6454 MB: 524 MB less |
+
+A write through one name changes the other, as on a real Windows. Whether something does that was looked
+at with an overlay on such a root, which copies each file that is opened for writing: PowerShell, the C#
+compilers for ARM64, x64 and x86, Notepad and Edge with a page, about ten minutes, opened none of the
+linked files for writing. An update of Edge by itself was not waited for.
+
 ## The display: upstream's window in an X server, or the kernel's screen served directly
 
 Upstream's Linux release shows Windows in `pocketnt-desktop`, an SDL window. On a server that means an
