@@ -67,6 +67,7 @@ File::~File() {
         journal(host_path, kDeleted);
         if ((directory && !link ? rmdir(host_path.c_str()) : unlink(host_path.c_str())) != 0)
             PN_TRACE("    %s stays: %s", host_path.c_str(), std::strerror(errno));
+        else if (!directory) image_deleted(host_path);
     }
 }
 
@@ -1301,6 +1302,7 @@ NTSYS(NtDeleteFile) {
     if (!rp.exists && !rp.link) return st::OBJECT_NAME_NOT_FOUND;
     journal(rp.host, kDeleted);
     if (unlink(rp.host.c_str()) != 0 && rmdir(rp.host.c_str()) != 0) return errno_status(errno);
+    image_deleted(rp.host);
     return st::SUCCESS;
 }
 

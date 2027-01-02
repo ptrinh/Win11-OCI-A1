@@ -132,6 +132,7 @@ NTSTATUS read_image_info(int fd, ImageInfo& out);
 std::vector<std::u16string> image_imports(int fd, const ImageInfo& img);
 // Processes share the images of installed programs, by copies next to the root. tidy: throw away the outdated ones.
 void images_init(const std::string& root, bool tidy);
+void image_deleted(const std::string& path);  // a file is gone, and with it the copy of it, if it has one
 // Maps an image section. base is in-out (0 = preferred base, then anywhere).
 // zero_bits: as NtMapViewOfSection has it.
 NTSTATUS map_image(const std::shared_ptr<Section>& sec, u64& base, u64 zero_bits = 0);
