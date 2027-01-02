@@ -7,6 +7,7 @@
 
 #include "../../../driver/common/status.hpp"
 #include "../fs.hpp"
+#include "../linux.hpp"
 #include "../log.hpp"
 #include "../win32k/host.hpp"
 #include "../win32k/window.hpp"
@@ -22,6 +23,7 @@ NTSTATUS android_ioctl(u32 code, u64 in, u32 in_len, u64 out, u32 out_len, u64& 
             win32k::UserGuard g;
             copy = win32k::display().phone;
         }
+        if (on_linux()) copy.flags |= phone_status::kManyProcesses;
         std::memcpy(gp<void>(out), &copy, sizeof copy);
         info = sizeof copy;
         return st::SUCCESS;

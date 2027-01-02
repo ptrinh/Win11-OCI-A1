@@ -20,6 +20,7 @@ constexpr uint32_t kMouseMode = 1u << 9;
 constexpr uint32_t kAwake = 1u << 10;
 constexpr uint32_t kVpn = 1u << 11;
 constexpr uint32_t kOwnBrightness = 1u << 12;  // chosen in Quick Settings; otherwise it is Android's
+constexpr uint32_t kManyProcesses = 1u << 13;  // not Android, which ends apps with too many; from the kernel, also without kValid
 
 constexpr uint32_t kNetOffline = 0;
 constexpr uint32_t kNetWifi = 1;
