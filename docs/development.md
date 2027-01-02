@@ -164,6 +164,7 @@ Environment variables for debugging:
 | `POCKETNT_BREAK=a.dll+rva,...` | the registers whenever this code is reached |
 | `POCKETNT_BREAKMEM=1` | with `POCKETNT_BREAK`, also the memory around what `x2` points to |
 | `POCKETNT_NO_COUNTER=1` | on Linux: a read of the processor's cycle counter that the kernel has not replaced ends the program, as it ends some virtual machines |
+| `POCKETNT_DIRECT_CALLS=1` | on ARM64, system calls of `ntdll.dll` and `win32u.dll` go to the kernel without a signal ([how](architecture.md#system-calls)). An experiment, for the whole session: set it where the first program starts |
 | `POCKETNT_WATCH=x,y` | who draws on this point of the screen |
 | `POCKETNT_SCREEN_SIZE=1600x1000` | the size of the screen |
 | `POCKETNT_DPI=168` | the DPI of the session, 96 to 480; 96 if not set |
@@ -434,6 +435,8 @@ GitHub does nothing of this: its Macs offer no virtual machines. Build and test 
 
 `UNTRAPPED=1 ./scripts/test_device.sh` runs them as on a Linux that does not show the seccomp filter every system call, as the Android side of
 HarmonyOS seems not to: Windows' DLLs get another instruction in place of `svc` then (`replace_calls` in `kernel/src/image.cpp`).
+`DIRECT_CALLS=1 ./scripts/test_device.sh` runs them with `POCKETNT_DIRECT_CALLS=1`.
+
 `OLD_CPU=1 ./scripts/test_device.sh` runs them as on a processor of ARMv8.0, which most budget phones up to the Snapdragon 680
 have: the atomic instructions of ARMv8.1 in Windows and in programs are replaced, and the few that are not are made illegal, so that the
 kernel does their work (`kernel/src/oldcpu.hpp`). It uses several hundred MB for libraries of its own in `rootfs.images-old-cpu`.

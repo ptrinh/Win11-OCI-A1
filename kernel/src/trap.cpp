@@ -508,7 +508,12 @@ NTSTATUS thread_context(Thread& th, Context& out) {
     if (th.exited) return st::THREAD_IS_TERMINATING;
     bool running = th.suspend_count == 0;
     if (running) ++th.suspend_count, update_control(th);
-    bool ok = stop_thread(th, lk, 1000) && current_context(th, out);
+    // It may come to the end of its call between the two, which needs no lock, and is then on its way to where it stops.
+    bool ok = false;
+    while (!ok && stop_thread(th, lk, 1000)) {
+        if (ok = current_context(th, out); ok || th.exited) break;
+        wait_cv().wait_for(lk, std::chrono::milliseconds(1));
+    }
     if (running && --th.suspend_count == 0) let_go(th);
     return ok ? st::SUCCESS : st::UNSUCCESSFUL;
 }

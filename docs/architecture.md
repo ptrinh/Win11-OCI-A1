@@ -69,6 +69,14 @@ Numbers differ between Windows builds, so none are written down. At start
 exports, and later those of `win32u`, and binds them to handlers registered by name with
 `NTSYS(NtSomething)`. A call with no handler is logged with its first arguments.
 
+A signal costs about 1.6 µs (on a Neoverse N1), which is most of what a short service takes. With `POCKETNT_DIRECT_CALLS=1`, on ARM64 and off by default,
+`make_direct` (`image.cpp`) changes the stubs in each process's `ntdll.dll` and `win32u.dll`: a stub is `svc #number; ret` and eight
+bytes of zeros, and in these 16 bytes there is room to load the kernel's address from the end of the TEB's last page and go there.
+`pn_direct_entry` (`enter_arm64.S`) puts the registers into a `ucontext_t`, as a signal would, on a stack of the kernel's, and the same
+code serves the call. If the thread is to go on elsewhere (an APC, `NtContinue`), it leaves by `rt_sigreturn`. The seccomp filter stays:
+a stub that a program copied before, one with a hook, the translators' own calls and all other `svc` raise `SIGSYS` as ever. Who reads
+the stubs with `NtReadVirtualMemory`, as browsers' sandboxes do, sees what is in the file; who reads them directly sees the change.
+
 The same handler deals with what Linux keeps from user mode but Windows allows, such as
 reading some system registers with `MRS`.
 
