@@ -339,6 +339,7 @@ if command -v zig >/dev/null; then
     guest speech -lole32 -luuid
     guest fixeddll
     guest nesting -luser32
+    guest stubs -luser32
     guest stackend -fms-extensions -Wno-infinite-recursion
     guest shortdib -lgdi32 -luser32
     guest resample

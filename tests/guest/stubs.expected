@@ -1,0 +1,10 @@
+ntdll.dll: 16 bytes, a system call
+its half: the same
+win32u.dll: a system call
+copies: c0000008 c0000008
+registers: kept
+after another copy: 0
+stopped 3000 times: 0 bad, 3000 stood still, 0 wrong, exit 7
+routines: 1000, 000000c0
+exit code 0
+[exit 0]

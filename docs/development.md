@@ -228,6 +228,7 @@ those tests. Most are scripts. The programs among them are in `tests/guest/src`:
 | `shortdib` | Bitmaps with less memory than their headers say |
 | `stackend` | The end of a stack is an exception that programs can handle |
 | `nesting` | Messages from the kernel inside each other, 60 deep |
+| `stubs` | What programs find in the stubs of the system calls, copies of them, registers after a call, and a thread that is stopped 3000 times amid many |
 | `objectinfo` | `GetUserObjectInformation`: the name, the kind and the flags of a desktop, and the error when there is too little room |
 | `fixeddll` | A DLL that can be at one address only gets it |
 | `resample` | Sound at another rate than the device's: a tone comes out as loud as it went in, and no other tone with it |
