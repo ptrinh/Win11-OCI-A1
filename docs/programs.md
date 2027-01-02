@@ -153,6 +153,8 @@ version where there is one: it starts faster and needs less memory.
 | [ScummVM](https://www.scummvm.org/) 2026.4.0 | the x64 zip | its window opens |
 | [Snes9x](https://www.snes9x.com/) 1.63 | the x64 zip | its window opens. **No sound**: it wants XAudio2 |
 | [Daggerfall Unity](https://www.dfworkshop.net/) | the x64 zip | reaches its menu, drawn by the GPU |
+| [RelaySunder](https://github.com/everettjf/relaysunder) 0.1.0 | the x64 zip | a skirmish was played: building, and choosing units; about 18 pictures a second on a Pixel 10 Pro. It uses about 3.5 GB of the GPU's memory on a Pixel 6, so close other large programs on a phone with 8 GB |
+| [RERA21](https://github.com/ra2web/RERA21) 0.0.5 | the x64 zip | needs Microsoft's [Visual C++ runtime](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist) for x64. Its setup works, drawn by the GPU. A battle needs the files of your own Red Alert 2, which we do not have: **not tried** |
 | [MoreLogin](https://www.morelogin.com/) 2.77.0 | its installer, with 7-Zip | its window opens. We did not log in, so what comes after is **not tried** |
 | [Steam](https://store.steampowered.com/about/) | its installer | installs, updates itself and shows its sign-in. We did not sign in, so games are **not tried** |
 | [Discord](https://discord.com/) 1.0.9275 | its installer | installs and shows its sign-in, since 0.2.10. We did not sign in. The ARM64 one is the better choice |

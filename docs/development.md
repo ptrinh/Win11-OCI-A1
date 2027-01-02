@@ -333,6 +333,7 @@ those tests. Most are scripts. The programs among them are in `tests/guest/src`:
 | `hotkeys` | Hot keys and the shell hook |
 | `hung` | Programs that no longer answer do not stop the taskbar, nor who asks for their windows without waiting |
 | `desktops` | Virtual desktops: windows on another one come back as they were, also after the taskbar's program has ended |
+| `gcroom` | An x64 program with DLLs of its own can reserve 256 GB in one piece, in every one of 40 starts, as .NET does |
 | `tray` | An icon and a message in the notification area, what the taskbar tells of its place, and the icons behind the arrow |
 | `idle` | How long the user has been away: every kind of input counts |
 | `clip` | A program keeps the mouse in a part of the screen, until it lets go or another one comes to the front |
