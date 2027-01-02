@@ -18,7 +18,8 @@ compressed once and sent, and nothing is composed while nobody looks.
 
 Settings (environment): A1_RESOLUTION, A1_SCALE, A1_VIEWER_RESIZE, A1_MAX_PIXELS, A1_FPS, A1_VNC_PORT (5900), A1_VNC_PASSWORD,
 A1_VNC_ZLIB (the level of compression, 1 to 9, or rle), A1_IDLE_HIDE (1: tell Windows that nobody
-looks while no viewer is connected), POCKETNT_ROOT, and all that PocketNT reads itself.
+looks while no viewer is connected), A1_VNC_COPY (0: send what moved again instead of a copy), A1_WEB (the folder with noVNC's
+files), A1_WEB_PORT (8080), A1_WEB_ORIGINS, POCKETNT_ROOT, and all that PocketNT reads itself.
 
 Encodings, by what the viewer offers: Tight (zlib and fills, what noVNC uses), else Zlib (what
 Apache Guacamole offers by default), else Raw. The pointer's shape goes to viewers that draw it
@@ -403,6 +404,7 @@ class Windows:
         self.ended = False
         self.clip = None
         self.seen = True
+        self.look_lock = threading.Lock()
         self.memory = None
         self.stats = {"frames": 0, "pixels": 0, "updates": 0, "bytes": 0, "started": time.time()}
         self.last_given = 0.0
@@ -472,14 +474,17 @@ class Windows:
         except OSError:
             pass
 
-    def look(self, now):
-        """Whether anybody sees the picture: Windows composes none otherwise."""
-        if not self.idle_hide or now == self.seen or not self.there:
-            return
-        self.seen = now
-        self.say(f"z {self.want[0]} {self.want[1]} {self.dpi}" if now else "z 0 0")
-        if now:
-            self.say("g")
+    def look(self):
+        """Whether anybody sees the picture: Windows composes none otherwise. One at a time, or a viewer that leaves while
+        another one comes would have the last word."""
+        with self.look_lock:
+            now = bool(self.clients)
+            if not self.idle_hide or now == self.seen or not self.there:
+                return
+            self.seen = now
+            self.say(f"z {self.want[0]} {self.want[1]} {self.dpi}" if now else "z 0 0")
+            if now:
+                self.say("g")
 
     def resize(self, w, h):
         """What a viewer asks the screen to be. Returns whether it is taken at all."""
@@ -580,7 +585,7 @@ class Windows:
             self.there = True
             for p in self.programs:
                 self.open(p) if os.path.exists(p) else self.run([p])
-            self.look(bool(self.clients))
+            self.look()
         elif line.startswith("p "):
             text, i, t = line[2:], 0, []
             while i < len(text):
@@ -673,7 +678,8 @@ class Client:
         # "rle": only runs of equal bytes and Huffman codes, which costs less processor time and more bytes than level 1.
         self.streams = [zlib.compressobj(1, zlib.DEFLATED, 15, 9, zlib.Z_RLE) if how == "rle" else zlib.compressobj(min(9, max(1, int(how))))
                         for _ in range(2)]
-        self.buttons = 0
+        self.buttons, self.at = 0, (0, 0)
+        self.text = None     # the clipboard of Windows, to be sent
         self.down = {}
         self.mods = set()
         self.answer = None   # to a viewer that asked for a size
@@ -715,11 +721,10 @@ class Client:
             self.cond.notify_all()
 
     def cut(self, text):
-        data = text.encode("latin-1", "replace")
-        try:
-            self.send(struct.pack(">B3xI", 3, len(data)) + data)
-        except OSError:
-            pass
+        """Left to this viewer's own thread: the one that calls is the kernel's, and a viewer that takes nothing would hold up all."""
+        with self.cond:
+            self.text = text
+            self.cond.notify_all()
 
     def handshake(self):
         self.send(b"RFB 003.008\n")
@@ -795,7 +800,9 @@ class Client:
                 self.pointer(mask, x, y)
             elif kind == 6:
                 (n,) = struct.unpack(">3xI", self.recv(7))
-                w.give_clip(self.recv(n).decode("latin-1")) if n <= 1 << 20 else self.recv(n)
+                if n > 1 << 20:
+                    raise EOFError("a clipboard of more than 1 MB")
+                w.give_clip(self.recv(n).decode("latin-1"))
             elif kind == 251:  # SetDesktopSize
                 width, height, screens = struct.unpack(">xHHBx", self.recv(7))
                 self.recv(16 * screens)
@@ -836,7 +843,7 @@ class Client:
                 w.say(line)
         held = (mask & 1) | ((mask & 4) >> 1) | ((mask & 2) << 1)  # left, right, middle as Windows counts them
         w.say(f"m {x} {y} {held}")
-        self.buttons = mask
+        self.buttons, self.at = mask, (x, y)
 
     # -- Windows to viewer --
     def layout(self):
@@ -886,12 +893,17 @@ class Client:
         while not self.closed and not w.ended:
             began = time.monotonic()
             with self.cond:
-                while not self.closed and not w.ended and not (
+                while not self.closed and not w.ended and self.text is None and not (
                         self.wanted and (self.dirty or self.copies or self.full or self.generation != w.generation or self.answer is not None
                                          or (self.shape != w.cursor and ENC_CURSOR in self.encodings))):
                     self.cond.wait(1.0)
                 if self.closed or w.ended:
                     return
+                text, self.text = self.text, None
+            if text is not None:
+                data = text.encode("latin-1", "replace")
+                self.send(struct.pack(">B3xI", 3, len(data)) + data)
+                continue
             rects = []
             with w.lock:
                 with self.cond:   # in one with the pixels: nothing is drawn between the list and them
@@ -946,15 +958,18 @@ class Client:
     def run(self):
         w = self.windows
         joined = False
+        late = threading.Timer(60 + 30, self.hang_up)   # a stranger who sends a byte now and then; Windows may take the 60 to start
+        late.daemon = True
+        late.start()
         try:
             self.sock.settimeout(30)
-            self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             if not self.handshake():
                 return
+            late.cancel()
             self.sock.settimeout(None)
             w.clients.append(self)
             joined = True
-            w.look(True)
+            w.look()
             if w.clip:
                 self.cut(w.clip)
             threading.Thread(target=self.writer, daemon=True).start()
@@ -962,14 +977,16 @@ class Client:
         except (EOFError, OSError, struct.error):
             pass
         finally:
+            late.cancel()
             self.closed = True
             self.wake()
             for vk in self.down.values():
                 w.say(f"k {vk} 0")
+            if self.buttons & 7:   # gone in the middle of a drag
+                w.say(f"m {self.at[0]} {self.at[1]} 0")
             if joined:
                 w.clients.remove(self)
-                if not w.clients:
-                    w.look(False)
+                w.look()
             try:
                 self.sock.close()
             except OSError:
@@ -982,10 +999,13 @@ class Client:
             pass
         finally:
             self.closed = True
-            try:
-                self.sock.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
+            self.hang_up()
+
+    def hang_up(self):
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
 
 
 class WebSocket:
@@ -993,7 +1013,7 @@ class WebSocket:
 
     def __init__(self, sock):
         self.sock, self.got, self.lock = sock, bytearray(), threading.Lock()
-        self.settimeout, self.setsockopt, self.shutdown, self.close = sock.settimeout, sock.setsockopt, sock.shutdown, sock.close
+        self.settimeout, self.shutdown, self.close = sock.settimeout, sock.shutdown, sock.close
 
     def exactly(self, n):
         data = bytearray()
@@ -1018,17 +1038,19 @@ class WebSocket:
                 (length,) = struct.unpack(">H", self.exactly(2))
             elif length == 127:
                 (length,) = struct.unpack(">Q", self.exactly(8))
-            if not size & 0x80 or length > 1 << 24:   # a browser always masks; nothing that noVNC sends is as long
+            kind = first & 15
+            # A browser always masks. noVNC sends 10 KB at most in one, and the longest message that is taken is 1 MB of clipboard.
+            if not size & 0x80 or length > (125 if kind & 8 else 1 << 21):
                 return b""
             mask = self.exactly(4)
             data = self.exactly(length)
             key = bytes(mask) * (length // 4 + 1)
             data = (int.from_bytes(data, "little") ^ int.from_bytes(key[:length], "little")).to_bytes(length, "little")
-            if first & 15 == 8:
+            if kind == 8:
                 return b""
-            if first & 15 == 9:
+            if kind == 9:
                 self.frame(10, data)
-            elif first & 15 in (0, 1, 2):
+            elif kind in (0, 1, 2):
                 self.got += data
         data = bytes(self.got[:n])
         del self.got[:n]
@@ -1042,38 +1064,72 @@ TYPES = {"html": "text/html; charset=utf-8", "js": "text/javascript", "css": "te
          "png": "image/png", "ico": "image/x-icon", "woff": "font/woff", "woff2": "font/woff2", "ttf": "font/ttf", "oga": "audio/ogg", "mp3": "audio/mpeg"}
 
 
-def browser(windows, sock, password, folder):
+def pages(folder):
+    """name -> file of all that is served. A request only chooses among these names: no path is made from what it says."""
+    found = {}
+    for at, _, files in os.walk(folder, followlinks=True):
+        for f in files:
+            path = os.path.join(at, f)
+            if os.path.isfile(path):
+                found[os.path.relpath(path, folder)] = path
+    return found
+
+
+def welcome(heads):
+    """Whether the page that opens the WebSocket is this server's. Any page in the same browser can open one to 127.0.0.1, and
+    the browser does not stop it: it only says in Origin where the page is from. A1_WEB_ORIGINS: other names, or *, for a
+    proxy that changes Host."""
+    origin = heads.get("origin", "").lower()
+    if not origin:   # not a browser
+        return True
+    name = origin.partition("://")[2]
+    more = os.environ.get("A1_WEB_ORIGINS", "").lower().replace(",", " ").split()
+    return bool(name) and name in (heads.get("host", "").lower(), heads.get("x-forwarded-host", "").lower()) or "*" in more or origin in more or name in more
+
+
+def browser(windows, sock, password, files):
     """One connection of a browser: noVNC's files, or its WebSocket. Without a process of websockify for it, which took 21 MB."""
     import base64
     import hashlib
     from urllib.parse import unquote
     try:
-        sock.settimeout(30)
-        data = b""
+        data, end = b"", time.monotonic() + 15
         while b"\r\n\r\n" not in data:
+            sock.settimeout(max(0.1, end - time.monotonic()))
             part = sock.recv(4096)
-            if not part or len(data) > 1 << 16:
+            if not part or len(data) > 1 << 15 or time.monotonic() > end:
                 return sock.close()
             data += part
+        sock.settimeout(None)   # from here accept()'s limit holds: 30 s in which nothing is taken
         lines = data.split(b"\r\n\r\n")[0].decode("latin-1").split("\r\n")
         words = lines[0].split(" ")
         heads = {k.strip().lower(): v.strip() for k, _, v in (line.partition(":") for line in lines[1:])}
+
+        def answer(status, kind="text/plain", body=b"", more=""):
+            head = f"HTTP/1.1 {status}\r\nContent-Length: {len(body)}\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\nContent-Type: {kind}\r\n{more}\r\n"
+            sock.sendall(head.encode("latin-1") + (body if words[0] == "GET" else b""))
+            sock.close()
         if "websocket" in heads.get("upgrade", "").lower() and "sec-websocket-key" in heads:
+            if not password and not welcome(heads):
+                print(f"[a1] a page of {heads['origin'][:200]!r} asked for the screen and was refused. If that is your proxy's name: A1_WEB_ORIGINS, or a password (A1_VNC_PASSWORD)", flush=True)
+                return answer("403 Forbidden")
             accept = base64.b64encode(hashlib.sha1((heads["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
             kinds = [p.strip() for p in heads.get("sec-websocket-protocol", "").split(",")]
             sock.sendall(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept +
                           ("\r\nSec-WebSocket-Protocol: binary" if "binary" in kinds else "") + "\r\n\r\n").encode())
             return Client(windows, WebSocket(sock), password).run()
-        path = unquote(words[1].split("?")[0]).lstrip("/") if len(words) > 1 else ""
-        name = os.path.join(folder, path or "index.html")
-        body = None
-        if words[0] in ("GET", "HEAD") and ".." not in path.split("/") and os.path.isfile(name):
-            with open(name, "rb") as f:
-                body = f.read()
-        sock.sendall((f"HTTP/1.1 {'200 OK' if body is not None else '404 Not Found'}\r\nContent-Length: {len(body or b'')}\r\nConnection: close\r\n"
-                      f"Cache-Control: no-cache\r\nContent-Type: {TYPES.get(name.rsplit('.', 1)[-1], 'application/octet-stream')}\r\n\r\n").encode()
-                     + (body or b"" if words[0] == "GET" else b""))
-        sock.close()
+        if words[0] not in ("GET", "HEAD") or len(words) < 2:
+            return answer("405 Method Not Allowed")
+        file = files.get(unquote(words[1].split("?")[0]).lstrip("/") or "index.html")
+        if not file:
+            return answer("404 Not Found")
+        with open(file, "rb") as f:
+            stat = os.fstat(f.fileno())
+            tag = f'"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
+            same = heads.get("if-none-match") == tag
+            body = b"" if same else f.read()
+        answer("304 Not Modified" if same else "200 OK", TYPES.get(file.rsplit(".", 1)[-1], "application/octet-stream"), body,
+               f"Cache-Control: no-cache\r\nETag: {tag}\r\n")
     except (OSError, EOFError, ValueError):
         sock.close()
 
@@ -1125,24 +1181,36 @@ def ask(words):
     return 0
 
 
+def listen(windows, listener, password, web=None, web_port=8080):
+    """Takes viewers at the listener, and browsers at web_port when there is a folder with noVNC's files."""
+    def accept(listener, serve_one):
+        while True:
+            try:
+                sock, _ = listener.accept()
+                # A viewer whose computer sleeps or is gone is noticed, and one that takes nothing for 30 seconds is let go.
+                for level, name, value in ((socket.IPPROTO_TCP, socket.TCP_NODELAY, 1), (socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1),
+                                           (socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 60), (socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 15),
+                                           (socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 4), (socket.SOL_SOCKET, socket.SO_SNDTIMEO, struct.pack("ll", 30, 0))):
+                    sock.setsockopt(level, name, value)
+            except OSError:
+                time.sleep(0.1)   # one that was gone before it was taken, or no more files to open: the next may do
+                continue
+            threading.Thread(target=serve_one, args=(sock,), daemon=True).start()
+    threading.Thread(target=accept, args=(listener, lambda sock: Client(windows, sock, password).run()), daemon=True).start()
+    if web:
+        files = pages(web)
+        door = socket.create_server(("0.0.0.0", web_port))
+        threading.Thread(target=accept, args=(door, lambda sock: browser(windows, sock, password, files)), daemon=True).start()
+        return door
+
+
 def serve(programs):
     windows = Windows(programs)
     password = os.environ.pop("A1_VNC_PASSWORD", "")
     listener = socket.create_server(("0.0.0.0", int(os.environ.get("A1_VNC_PORT", "5900"))))
     windows.begin()
     threading.Thread(target=control, args=(windows,), daemon=True).start()
-
-    def accept(listener, serve_one):
-        while True:
-            try:
-                sock, _ = listener.accept()
-            except OSError:
-                return
-            threading.Thread(target=serve_one, args=(sock,), daemon=True).start()
-    threading.Thread(target=accept, args=(listener, lambda sock: Client(windows, sock, password).run()), daemon=True).start()
-    if web := os.environ.get("A1_WEB"):   # the folder with noVNC's files
-        pages = socket.create_server(("0.0.0.0", int(os.environ.get("A1_WEB_PORT", "8080"))))
-        threading.Thread(target=accept, args=(pages, lambda sock: browser(windows, sock, password, web)), daemon=True).start()
+    listen(windows, listener, password, os.environ.get("A1_WEB"), int(os.environ.get("A1_WEB_PORT", "8080")))
 
     stopping = []
     signal.signal(signal.SIGTERM, lambda *_: stopping.append(time.monotonic()))

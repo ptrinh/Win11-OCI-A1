@@ -127,7 +127,7 @@ jobs:
       - name: Scripts parse
         run: |
           for f in docker/entrypoint.sh scripts/a1-host-memory.sh scripts/a1-machines.sh; do bash -n "$f"; done
-          python3 -m py_compile docker/measure.py docker/vnc_host.py
+          python3 -m py_compile docker/measure.py docker/vnc_host.py docker/test_vnc_host.py
       - uses: actions/download-artifact@v4
         if: needs.programs.result == 'success'
         with: {name: 'linux-${{ matrix.cpu }}-archive', path: dist}
@@ -163,6 +163,8 @@ jobs:
           echo "$out"
           grep -q "No Windows is installed" <<< "$out"
           grep -q "ACCEPT_MICROSOFT_LICENSE=yes" <<< "$out"
+      - name: The screen's server, with a picture of its own in place of Windows
+        run: docker run --rm --entrypoint python3 -v "$PWD/docker:/t:ro" -e PYTHONDONTWRITEBYTECODE=1 local/win11-oci-a1:test /t/test_vnc_host.py
       - name: Log in to GHCR
         if: github.event_name != 'pull_request'
         uses: docker/login-action@v3
