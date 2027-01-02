@@ -482,9 +482,9 @@ class Windows:
             if not self.idle_hide or now == self.seen or not self.there:
                 return
             self.seen = now
+            # No "g" with it: the kernel counts one for each of its "d". One too many, and it takes the count for that of a
+            # display that has stopped: it waits for a second, and from then on draws into the picture while it is read here.
             self.say(f"z {self.want[0]} {self.want[1]} {self.dpi}" if now else "z 0 0")
-            if now:
-                self.say("g")
 
     def resize(self, w, h):
         """What a viewer asks the screen to be. Returns whether it is taken at all."""
@@ -558,8 +558,11 @@ class Windows:
                 with self.lock:
                     self.stats["frames"] += 1
                     self.stats["pixels"] += w * h
-                    copy, rects = self.what_changed(x, y, w, h)
-                    self.shadow32[y:y + h, x:x + w] = self.view32[y:y + h, x:x + w]
+                    # Read once. The kernel waits for the "g", but for a second at most, and what it drew between two looks
+                    # would be taken for sent.
+                    new = self.view32[y:y + h, x:x + w].copy()
+                    copy, rects = self.what_changed(x, y, self.shadow32[y:y + h, x:x + w], new)
+                    self.shadow32[y:y + h, x:x + w] = new
                     if copy or rects:   # with the lock: a viewer's picture is the shadow of some moment, or a copy in it would go wrong
                         for c in list(self.clients):
                             c.damage(copy, rects)
@@ -604,11 +607,11 @@ class Windows:
         elif line.startswith("s "):
             print("[a1] Windows says:", line[2:], flush=True)
 
-    def what_changed(self, x, y, w, h):
+    def what_changed(self, x, y, old, new):
         """What a viewer needs for the part that the kernel says changed: (x, y, w, h, from x, from y) of a piece that only
         moved, or None, and the boxes that are new. The kernel's part is the union of all that programs drew again, which is often
         more than what looks different: a window that is dragged or a page that scrolls is the same picture at another place."""
-        old, new = self.shadow32[y:y + h, x:x + w], self.view32[y:y + h, x:x + w]
+        h, w = new.shape
         copy = None
         if self.copies and w * h >= 40000 and any(ENC_COPY_RECT in c.encodings for c in self.clients):
             # A window follows the pointer, but a picture or two behind it: any two of the last places may be the ones.
@@ -904,7 +907,7 @@ class Client:
                 data = text.encode("latin-1", "replace")
                 self.send(struct.pack(">B3xI", 3, len(data)) + data)
                 continue
-            rects = []
+            rects, alone = [], False
             with w.lock:
                 with self.cond:   # in one with the pixels: nothing is drawn between the list and them
                     dirty, self.dirty = self.dirty, []
@@ -924,12 +927,19 @@ class Client:
                         else:
                             raise EOFError("the screen changed its size and the viewer cannot follow")
                         self.size = (sw, sh)
+                        alone = True
                     full = True
                 if answer is not None:
                     rects.append(self.screen(answer[0], answer[1], sw, sh))
                 if not full:
                     rects += [struct.pack(">HHHHiHH", *c[:4], ENC_COPY_RECT, *c[4:]) for c in copies]
                 boxes = [(0, 0, sw, sh)] if full else unite(dirty)
+                if alone:
+                    # The size goes alone and the picture with the next update, as from TigerVNC: of pixels in the same
+                    # update, Guacamole's guacd 1.6.0 was seen not to show some that are outside the old size.
+                    boxes = []
+                    with self.cond:
+                        self.full = True
                 parts = []
                 for x, y, bw, bh in boxes:
                     bw, bh = min(bw, sw - x), min(bh, sh - y)

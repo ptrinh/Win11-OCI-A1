@@ -232,7 +232,7 @@ if [ "$A1_LEGACY" = 1 ]; then
     say "A1_LEGACY: 16-bit Windows: ${POCKETNT_WIN16:-nothing}; MS-DOS: ${POCKETNT_DOS:-nothing}"
 fi
 
-# ---- the viewer for browsers: noVNC, which speaks to the VNC server through websockify ----
+# ---- the viewer for browsers: noVNC. docker/vnc_host.py serves it itself; with A1_VIEWER=x11 websockify stands between it and Xvnc ----
 web=/tmp/web
 mkdir -p $web && ln -sf /usr/share/novnc/* $web/
 cat >$web/index.html <<EOF

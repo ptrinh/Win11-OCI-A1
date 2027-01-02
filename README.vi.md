@@ -137,6 +137,8 @@ Các số liệu đằng sau từng lựa chọn nằm trong [docs/oci-a1.md](do
 | `A1_MAX_PIXELS` | `2304000` | | `direct`: số pixel tối đa mà yêu cầu của một trình xem có thể làm màn hình đạt tới (1920x1200). Tăng nó cùng với `A1_SCALE=200` để có hình ảnh HiDPI sắc nét. |
 | `A1_VNC_ZLIB` | `1` | | `direct`: mức nén 1 đến 9, hoặc `rle`. |
 | `A1_VNC_PASSWORD` | không có | không có | VNC hỏi mật khẩu này. Không đặt thì bất kỳ ai tới được cổng đều vào được. |
+| `A1_VNC_COPY` | `1` | | `direct`: mảng hình chỉ đổi chỗ (cửa sổ bị kéo, trang được cuộn) thì trình xem tự chép. `0`: gửi lại. |
+| `A1_WEB_ORIGINS` | không có | | `direct`, khi không có mật khẩu: trang của một site khác không lấy được màn hình. Nếu đứng sau một proxy đổi header `Host` thì đặt tên bạn dùng để mở trang; `*` cho mọi trang vào. |
 | `A1_SERVICES_OFF` | không có | không có | Các service của Windows không bao giờ khởi động, theo tên (`POCKETNT_SERVICES`). |
 | `A1_LEGACY` | `0` | `0` | `1`: chương trình cho MS-DOS và Windows 16-bit khởi động trong các trình giả lập được tải về cho việc đó. Xem [Chương trình cũ](#chương-trình-cũ). |
 | `ACCEPT_VCREDIST_LICENSE` | | | `yes`, cùng với `A1_LEGACY=1`: Visual C++ runtime cho x86 của Microsoft được tải về và cài, theo điều khoản của Microsoft. |
@@ -252,6 +254,7 @@ nó giữa những người không được phép biết về nhau.
 | Việc tải về bị dừng | Khởi động lại container; nó sẽ tải tiếp. Phải còn trống 15 GB. |
 | Màn hình đen với một thanh tác vụ | Đó chính là desktop: `A1_WALLPAPER=keep` đưa ảnh nền trở lại. |
 | Trang trên trình duyệt báo không kết nối được | `docker logs` phải hiện `browser: ...`; tunnel phải forward đúng cổng bạn đã publish. |
+| Như trên, và `docker logs` ghi `a page of ... asked for the screen and was refused` | Một proxy phía trước đổi header `Host`: đặt `A1_WEB_ORIGINS` là tên bạn mở, hoặc đặt `A1_VNC_PASSWORD`. |
 | Một chương trình console khởi động bằng `vnc_host.py raw` không có cửa sổ | Dùng `run`, nó khởi động chương trình giống như menu Start. |
 | Mọi thứ đều chậm | `docker exec NAME python3 /opt/a1/measure.py idle 20` cho biết tiến trình nào chiếm thời gian, và giới hạn CPU của container đã kìm nó lại bao nhiêu lần. |
 

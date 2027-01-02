@@ -137,6 +137,8 @@ The figures behind each choice are in [docs/oci-a1.md](docs/oci-a1.md).
 | `A1_MAX_PIXELS` | `2304000` | | `direct`: the most pixels a viewer's request may make the screen (1920x1200). Raise it together with `A1_SCALE=200` for a sharp HiDPI picture. |
 | `A1_VNC_ZLIB` | `1` | | `direct`: compression level 1 to 9, or `rle`. |
 | `A1_VNC_PASSWORD` | none | none | VNC asks for it. Without one, anybody who reaches the port is in. |
+| `A1_VNC_COPY` | `1` | | `direct`: a piece of the picture that only moved (a dragged window, a scrolled page) is copied by the viewer. `0`: it is sent again. |
+| `A1_WEB_ORIGINS` | none | | `direct`, without a password: a page of another site does not get the screen. Behind a proxy that changes the `Host` header, the name under which you open the page; `*` lets every page in. |
 | `A1_SERVICES_OFF` | none | none | Windows services that never start, by name (`POCKETNT_SERVICES`). |
 | `A1_LEGACY` | `0` | `0` | `1`: programs for MS-DOS and 16-bit Windows start in emulators that are downloaded for it. See [Old programs](#old-programs). |
 | `ACCEPT_VCREDIST_LICENSE` | | | `yes`, with `A1_LEGACY=1`: Microsoft's Visual C++ runtime for x86 is downloaded and installed, under Microsoft's terms. |
@@ -252,6 +254,7 @@ it between people who must not learn about each other.
 | The download stops | Start the container again; it goes on. 15 GB must be free. |
 | A black screen with a taskbar | That is the desktop: `A1_WALLPAPER=keep` brings the picture back. |
 | The browser page says it cannot connect | `docker logs` must show `browser: ...`; the tunnel must forward the port you published. |
+| The same, and `docker logs` says `a page of ... asked for the screen and was refused` | A proxy in front changes the `Host` header: set `A1_WEB_ORIGINS` to the name you open, or `A1_VNC_PASSWORD`. |
 | A console program started with `vnc_host.py raw` has no window | Use `run`, which starts it as the Start menu does. |
 | Everything is slow | `docker exec NAME python3 /opt/a1/measure.py idle 20` shows which process takes the time, and how often the container's CPU limit held it back. |
 

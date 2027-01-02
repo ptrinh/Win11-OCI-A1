@@ -66,6 +66,36 @@ just before. It did not happen under `strace` or with three other window manager
 not found. The entrypoint now lets such a command's processes end first and starts the window again
 when no kernel appears within 45 s.
 
+### What is sent, and by which process (2027-01-02)
+
+The kernel says which part of the picture programs drew again, which is more than what looks different. Since then `vnc_host.py`
+compares that part with what viewers have, sends only the difference, and finds what only moved (a dragged window, a scrolled page),
+which the viewer copies within its own picture (CopyRect). It also serves noVNC's page and WebSocket itself, so no `websockify` runs.
+The same machine, image before and after, four runs of 10 s each (range), 1280x800, load average 4 to 5, 2 cores:
+
+| | Before | After |
+| --- | --- | --- |
+| Idle desktop, no viewer: anonymous memory | 124 MB | 107 MB |
+| Explorer dragged: sent | 2424 to 2434 KB/s | under 2 KB/s: 99 % of the pixels were copies |
+| Explorer dragged: processor, whole container | 32 to 33 % | 24 to 25 % |
+| of it `vnc_host.py` | 21 % | 9 to 10 % |
+| Explorer dragged: frames a second | 30 | 30 |
+| Edge, a page of text scrolled 20 notches a second: sent | 1710 to 1712 KB/s | 477 to 491 KB/s: 67 to 71 % copies |
+| Edge scrolled: processor, whole container | 39 to 41 %, one run 57 % | 35 to 39 %, one run 54 % |
+| of it `vnc_host.py` | 15 to 16 % | 10 % |
+| Edge scrolled: frames a second | 20 | 19 to 20 |
+
+That is with the wallpaper off and a window of one's own over a black desktop, the best case for a copy. On a page whose lines are all
+alike, a scroll cannot be told from another one and is sent as before.
+
+The copies depend on a picture that holds still. The kernel waits with the next one until the display has said `g` for the last; the
+VNC host used to say it once more whenever a viewer came back, after which the kernel took it for a display that had stopped and drew
+into the picture while it was read: with that, only 40 to 48 % of the pixels of the same drag were found as copies.
+
+Tried with noVNC in Chromium and Firefox (Playwright's, headless) and with Apache Guacamole's `guacd` 1.6.0 and its JavaScript client,
+up to three viewers at once: after dragging, scrolling in Edge, typing, changes of the size and a cut connection, each canvas was
+compared with the server's picture, pixel by pixel.
+
 ## Settings that were tried
 
 | Setting | Measured | Default |

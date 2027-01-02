@@ -38,6 +38,7 @@ class Kernel:
 
     def __init__(self, windows, seen):
         self.windows, self.heard, self.rng = windows, [], np.random.default_rng(5)
+        self.told = self.taken = 0
         windows.s, self.s = socket.socketpair()
         threading.Thread(target=windows.follow, daemon=True).start()
         threading.Thread(target=self.hear, daemon=True).start()
@@ -48,6 +49,7 @@ class Kernel:
     def hear(self):
         for line in self.s.makefile():
             self.heard.append(line.rstrip("\n"))
+            self.taken += line == "g\n"
 
     def say(self, line):
         self.s.sendall(line.encode() + b"\n")
@@ -63,6 +65,7 @@ class Kernel:
 
     def changed(self, x, y, w, h):
         n = self.windows.stats["frames"]
+        self.told += 1
         self.say(f"d {x} {y} {w} {h}")
         wait(lambda: self.windows.stats["frames"] > n)
 
@@ -246,6 +249,21 @@ def main():
     else:
         d = viewer(port, keep=True)
     says("and when one leaves as another comes, it is still there", wait(lambda: windows.seen) and same(d, kernel))
+    time.sleep(0.2)
+    says("one answer for each picture, however often viewers came and went", kernel.told == kernel.taken, f"{kernel.told} and {kernel.taken}")
+    going = [True]
+
+    def draw():   # as the kernel does when it has waited for a second
+        while going:
+            kernel.px[100:400, 100:600] = random.randrange(255)
+    busy = threading.Thread(target=draw)
+    busy.start()
+    for _ in range(100):
+        kernel.changed(50, 50, 600, 500)
+    going.clear()
+    busy.join()
+    kernel.changed(50, 50, 600, 500)
+    says("a picture that is drawn into while it is read comes right in the end", same(d, kernel))
     print(f"{failed} failed" if failed else "all as it should be")
     return 1 if failed else 0
 
