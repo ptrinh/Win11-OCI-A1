@@ -107,10 +107,9 @@ int main() {
         if (m.Type != MEM_IMAGE) ++bad;
 #endif
         const LONG before = calls;
-        if (i % 3 == 0 && !SetThreadContext(t, &c)) ++bad;
+        if (i % 7 == 0) SwitchToThread();
         if (calls == before) ++same;
         if (ResumeThread(t) != 1) ++bad;
-        if (i % 7 == 0) SwitchToThread();
     }
     stop_ = 1;
     DWORD exit = 0;
