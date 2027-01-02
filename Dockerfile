@@ -1,10 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Upstream's programs for Linux (ARM64 or x64), with what a server without a screen needs around it:
-# an X server that is a VNC server, a viewer for browsers and a window manager for one window.
+# Upstream's programs for Linux (ARM64 or x64), with what a server without a screen needs around it.
 # The image contains no file of Windows: docker/entrypoint.sh has PocketNT's own setup.sh fetch
 # Windows from Microsoft into the volume, after the user has accepted Microsoft's terms.
-FROM ubuntu:24.04
+#
+# Two images, the second with the layers of the first and one more:
+#   (default)      docker/vnc_host.py is the screen, Windows' own WARP draws Direct3D: tag "latest"
+#   --target full  also the X server with upstream's window (A1_VIEWER=x11), Mesa's lavapipe (A1_RENDERER=lavapipe)
+#                  and ImageMagick: tag "latest-full". A1_PROFILE=upstream needs it.
+FROM ubuntu:24.04 AS base
 
 # The archive of upstream's programs for Linux, for ARM64 or for x64. When dist/ holds the one for this
 # processor (the workflow builds both from the source in this repository, .github/workflows/docker.yml), that
@@ -16,12 +20,19 @@ ARG POCKETNT_SHA256_X64=7bd7d6b136b44fee0aecdcfe5130b8aa8f7c6b1c39e5bd967eb601bc
 ARG TARGETARCH
 
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        ca-certificates curl gawk procps python3 python3-numpy \
-        tigervnc-standalone-server tigervnc-tools openbox novnc websockify \
-        x11-utils x11-xserver-utils imagemagick fonts-dejavu-core xkb-data \
-        libx11-6 libxext6 libxcursor1 libxi6 libxrandr2 libxfixes3 libxss1 libxkbcommon0 libx11-xcb1 \
-        libvulkan1 mesa-vulkan-drivers \
+        ca-certificates curl gawk procps python3 python3-numpy websockify \
     && rm -rf /var/lib/apt/lists/*
+
+# noVNC, the viewer for browsers: what the page needs and the licences, from its authors' release. Ubuntu's package is
+# 1.3.0 and brings Node.js and ICU, 80 MB that nothing here runs.
+ARG NOVNC_VERSION=1.7.0
+ARG NOVNC_SHA256=b1003a11b6e6e8d8f7f5e5586daae7f8ca651d8aee0aa155ff9ac841c48f52c6
+RUN curl -fsSL --retry 3 -o /tmp/novnc.tgz "https://github.com/novnc/noVNC/archive/refs/tags/v${NOVNC_VERSION}.tar.gz" \
+    && echo "$NOVNC_SHA256  /tmp/novnc.tgz" | sha256sum -c - \
+    && mkdir -p /usr/share/novnc && tar -xzf /tmp/novnc.tgz -C /usr/share/novnc --strip-components=1 --no-same-owner --wildcards \
+        'noVNC-*/app' 'noVNC-*/core' 'noVNC-*/vendor' 'noVNC-*/vnc.html' 'noVNC-*/vnc_lite.html' 'noVNC-*/*.json' \
+        'noVNC-*/LICENSE.txt' 'noVNC-*/AUTHORS' 'noVNC-*/docs/LICENSE.*' \
+    && rm /tmp/novnc.tgz
 
 RUN --mount=type=bind,source=dist,target=/dist \
     case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
@@ -67,3 +78,16 @@ LABEL org.opencontainers.image.source="https://github.com/ptrinh/Win11-OCI-A1" \
       org.opencontainers.image.description="Windows 11 ARM64 programs in a container, made for Oracle Cloud Ampere A1: no GPU, no KVM, a browser or VNC as the screen. Based on PocketNT (github.com/everettjf/PocketNT). Contains no Windows files." \
       org.opencontainers.image.licenses="GPL-3.0-only"
 ENTRYPOINT ["/opt/a1/entrypoint.sh"]
+
+FROM base AS full
+USER root
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        tigervnc-standalone-server tigervnc-tools openbox \
+        x11-utils x11-xserver-utils imagemagick fonts-dejavu-core xkb-data \
+        libx11-6 libxext6 libxcursor1 libxi6 libxrandr2 libxfixes3 libxss1 libxkbcommon0 libx11-xcb1 \
+        libvulkan1 mesa-vulkan-drivers \
+    && rm -rf /var/lib/apt/lists/*
+USER nt
+
+# The last one is what is built when no target is named.
+FROM base AS default

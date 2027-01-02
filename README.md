@@ -124,9 +124,9 @@ The figures behind each choice are in [docs/oci-a1.md](docs/oci-a1.md).
 
 | Variable | `a1` | `upstream` | What it does |
 | --- | --- | --- | --- |
-| `A1_VIEWER` | `direct` | `x11` | `direct`: `vnc_host.py` is the screen and the VNC server. `x11`: upstream's `pocketnt-desktop` in Xvnc with openbox. Dragging a window: 60 % of a core against 155 %. |
+| `A1_VIEWER` | `direct` | `x11` | `direct`: `vnc_host.py` is the screen and the VNC server. `x11`: upstream's `pocketnt-desktop` in Xvnc with openbox. Dragging a window: 60 % of a core against 155 %. `x11` needs the image [`-full`](#two-images). |
 | `A1_FPS` | `30` | `60` | Frames a second that Windows composes and viewers get (`POCKETNT_HZ`). 60 costs half as much processor time again for 35 frames a second. |
-| `A1_RENDERER` | `warp` | `lavapipe` | Direct3D without a GPU: Microsoft's WARP, or Mesa's lavapipe through upstream's Vulkan path. |
+| `A1_RENDERER` | `warp` | `lavapipe` | Direct3D without a GPU: Microsoft's WARP, or Mesa's lavapipe through upstream's Vulkan path. `lavapipe` needs the image [`-full`](#two-images). |
 | `A1_RENDER_THREADS` | `2` | `0` | lavapipe's threads (`0`: one for each processor). |
 | `A1_WALLPAPER` | `none` | `keep` | `none`: a black desktop. A window dragged over the picture sends twice the bytes. |
 | `A1_IDLE_HIDE` | `1` | `0` | `direct`: Windows is told that its screen is hidden while no viewer is connected, and composes nothing. |
@@ -152,6 +152,18 @@ Upstream's own variables (`POCKETNT_*`, in its [docs/linux.md](docs/linux.md)) p
 Container limits that were measured with: `--cpus 2 --cpu-shares 16 --memory 4g`. A bare desktop holds
 0.12 GB of anonymous memory, with Edge and four other programs open 0.46 GB, so the memory limit is
 room for what you run and for file cache, not a need (a smaller limit was not tried).
+
+### Two images
+
+| Tag | Holds | Download, arm64 / amd64 | `docker images`, arm64 |
+| --- | --- | --- | --- |
+| `latest` | all that the `a1` profile uses | 72 / 74 MB | 0.32 GB |
+| `latest-full` | also the X server with upstream's window (`A1_VIEWER=x11`), Mesa's lavapipe (`A1_RENDERER=lavapipe`) and ImageMagick | 252 / 253 MB | 1.09 GB |
+
+`A1_PROFILE=upstream` takes both of these and so needs `latest-full`. Asked for one of them, the smaller image says which one has it
+and ends; it does not go on with something else. The volume is the same for both: change the image's name and start again. Every
+other tag has its `-full` too, and `docker build --target full .` builds it. `vnc_host.py shot FILE.png` writes the screen as a PNG
+in either one.
 
 ## Old programs
 
@@ -288,6 +300,7 @@ each processor on a runner of that processor, about 11 minutes in all:
 | zlib-ng 2, python-zlib-ng 1.1.0 (zlib and PSF-2.0; its licences are in the image) | pypi.org/project/zlib-ng | SHA-256, in the Dockerfile |
 | llvm-mingw 20261215 | github.com/mstorsjo/llvm-mingw | SHA-256 |
 | zig 0.17.0 | PyPI (`ziglang`) | version |
+| noVNC 1.7.0 (MPL-2.0 and others; its licences are in `/usr/share/novnc` in the image) | github.com/novnc/noVNC | SHA-256, in the Dockerfile |
 | Android NDK 29.0.14206865 | Google, through `sdkmanager` | version |
 | Ubuntu packages, the base image `ubuntu:24.04`, GitHub's actions | Ubuntu, Docker Hub, GitHub | by name or tag |
 

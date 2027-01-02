@@ -68,6 +68,15 @@ default A1_LEGACY 0 0                     # 1: programs for MS-DOS and 16-bit Wi
 case $A1_RESOLUTION in *x*) ;; *) say "A1_RESOLUTION must be WIDTHxHEIGHT"; exit 2 ;; esac
 case $A1_VIEWER in direct | x11) ;; *) say "A1_VIEWER must be direct or x11"; exit 2 ;; esac
 
+# What only the image "full" has: said at once, and not after Windows was downloaded.
+lacks() {
+    say "$1 is not in this image. Use the one that has it, with the same volume and settings: the same name with -full after the tag"
+    say "(ghcr.io/ptrinh/win11-oci-a1:latest-full), or docker build --target full. ${2:-}"
+    exit 2
+}
+[ "$A1_VIEWER" = direct ] || command -v Xvnc >/dev/null || lacks "The X server of A1_VIEWER=x11" "A1_VIEWER=direct needs nothing of it."
+[ "$A1_RENDERER" != lavapipe ] || ls /usr/share/vulkan/icd.d/lvp_icd* >/dev/null 2>&1 || lacks "Mesa's lavapipe (A1_RENDERER=lavapipe)" "A1_RENDERER=warp draws Direct3D with Windows' own renderer and needs nothing of it."
+
 # ---- what the computer has to allow ----
 [ "$(getconf PAGESIZE)" = 4096 ] || { say "this kernel has memory pages of $(getconf PAGESIZE) bytes; Windows needs 4096."; exit 1; }
 scope=$(cat /proc/sys/kernel/yama/ptrace_scope 2>/dev/null || echo 0)

@@ -13,7 +13,7 @@ compressed once and sent, and nothing is composed while nobody looks.
   vnc_host.py open FILE...         open a program or a document (a path of Linux) in the running Windows
   vnc_host.py run PROGRAM [ARG...] start a program of Windows by its name or Windows path
   vnc_host.py end                  shut Windows down as from Start
-  vnc_host.py shot FILE.bmp        write the picture to a file
+  vnc_host.py shot FILE.png        write the picture to a file (.png or .bmp)
   vnc_host.py stats                counters, as JSON
 
 Settings (environment): A1_RESOLUTION, A1_SCALE, A1_VIEWER_RESIZE, A1_MAX_PIXELS, A1_FPS, A1_VNC_PORT (5900), A1_VNC_PASSWORD,
@@ -671,6 +671,14 @@ class Windows:
                 return False
             h, w = self.shadow.shape[:2]
             data = self.shadow.tobytes()
+        if path.lower().endswith(".png"):
+            rows = np.zeros((h, 1 + w * 3), np.uint8)   # a 0 before each row: no filter
+            rows[:, 1:] = np.frombuffer(data, np.uint8).reshape(h, w, 4)[:, :, 2::-1].reshape(h, w * 3)
+            with open(path, "wb") as f:
+                f.write(b"\x89PNG\r\n\x1a\n")
+                for kind, part in ((b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)), (b"IDAT", zlib.compress(rows.tobytes(), 6)), (b"IEND", b"")):
+                    f.write(struct.pack(">I", len(part)) + kind + part + struct.pack(">I", zlib.crc32(kind + part)))
+            return True
         with open(path, "wb") as f:
             f.write(b"BM" + struct.pack("<IHHI", 54 + len(data), 0, 0, 54) + struct.pack("<IiiHHIIiiII", 40, w, -h, 1, 32, 0, len(data), 2835, 2835, 0, 0))
             f.write(data)

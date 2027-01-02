@@ -25,7 +25,7 @@ updates that reached that viewer. Processor time is in per cent of one core.
 | Whole installation with Edge | about 5 minutes |
 | Disk while installing | about 14 GB |
 | Disk afterwards | 7.6 GB: `Windows` 5.9 GB, `Program Files (x86)` (Edge) 1.1 GB |
-| What the image itself is | 1.27 GB unpacked, with no file of Windows |
+| What the image itself is, with no file of Windows | 72 MB to download, 233 MB of files (317 MB in `docker images`, which counts the packed layers, too). With the X server, lavapipe and ImageMagick (`latest-full`) 252 MB, 791 MB and 1.09 GB. Until 2027-01-02 there was one image: 291 MB, 924 MB and 1.27 GB |
 
 *Hard links* (2027-01-02, one installation of each kind, on ext4). `pntsetup` now gives a file that has
 several names in Microsoft's image these names here, too, instead of a copy for each: mostly .NET's
