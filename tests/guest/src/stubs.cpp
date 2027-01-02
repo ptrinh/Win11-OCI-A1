@@ -95,26 +95,28 @@ int main() {
     // A thread is stopped again and again, and goes on with what it had.
     HANDLE t = CreateThread(nullptr, 0, busy, nullptr, 0, nullptr);
     while (calls < 100) Sleep(1);
-    int bad = 0, same = 0;
+    int suspended = 0, context = 0, placed = 0, still = 0, resumed = 0;
     for (int i = 0; i < 3000; ++i) {
-        if (SuspendThread(t) == DWORD(-1)) ++bad;
+        suspended += SuspendThread(t) == 0;
         CONTEXT c{};
         c.ContextFlags = CONTEXT_FULL;
-        if (!GetThreadContext(t, &c)) ++bad;
+        context += GetThreadContext(t, &c) != 0;
 #ifdef __aarch64__
         MEMORY_BASIC_INFORMATION m{};
         VirtualQuery(reinterpret_cast<void*>(c.Pc), &m, sizeof m);
-        if (m.Type != MEM_IMAGE) ++bad;
+        placed += m.Type == MEM_IMAGE;
+#else
+        ++placed;
 #endif
         const LONG before = calls;
         if (i % 7 == 0) SwitchToThread();
-        if (calls == before) ++same;
-        if (ResumeThread(t) != 1) ++bad;
+        still += calls == before;
+        resumed += ResumeThread(t) == 1;
     }
     stop_ = 1;
     DWORD exit = 0;
     WaitForSingleObject(t, 10000), GetExitCodeThread(t, &exit);
-    printf("stopped 3000 times: %d bad, %d stood still, %ld wrong, exit %lu\n", bad, same, wrong, exit);
+    printf("stopped %d, registers %d, of its code %d, stood still %d, resumed %d; %ld wrong, exit %lu\n", suspended, context, placed, still, resumed, wrong, exit);
 
     // Routines that the kernel runs before the call is over.
     auto* delay = reinterpret_cast<Delay>(GetProcAddress(ntdll, "NtDelayExecution"));

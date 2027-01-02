@@ -4,7 +4,7 @@ win32u.dll: a system call
 copies: c0000008 c0000008
 registers: kept
 after another copy: 0
-stopped 3000 times: 0 bad, 3000 stood still, 0 wrong, exit 7
+stopped 3000, registers 3000, of its code 3000, stood still 3000, resumed 3000; 0 wrong, exit 7
 routines: 1000, 000000c0
 exit code 0
 [exit 0]
