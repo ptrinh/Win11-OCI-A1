@@ -264,6 +264,17 @@ def main():
     busy.join()
     kernel.changed(50, 50, 600, 500)
     says("a picture that is drawn into while it is read comes right in the end", same(d, kernel))
+    for what, module in ("zlib-ng", v.zlib_ng), ("zlib alone", None):
+        if what == "zlib-ng" and not module:
+            print("--   zlib-ng is not installed here")
+            continue
+        v.zlib_ng = module
+        viewers = [viewer(port, keep=True) for _ in range(2)]
+        for _ in range(60):
+            x, y = random.randrange(kernel.px.shape[1] - 400), random.randrange(kernel.px.shape[0] - 300)
+            kernel.px[y:y + 300, x:x + 400] = np.random.default_rng(x).integers(0, random.choice((4, 256)), (300, 400, 4), np.uint8)
+            kernel.changed(x, y, 400, 300)
+        says(f"compressed by {what}", all(same(x, kernel) for x in viewers))
     print(f"{failed} failed" if failed else "all as it should be")
     return 1 if failed else 0
 

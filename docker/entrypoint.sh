@@ -56,7 +56,7 @@ default A1_RENDER_THREADS 2 0             # lavapipe's threads (0: one for each 
 default A1_IDLE_HIDE 1 0                  # direct: Windows composes nothing while no viewer is connected
 default A1_WALLPAPER none keep            # none: black in place of the picture
 default A1_SERVICES_OFF "" ""             # services that never start: names with spaces or commas between
-default A1_VNC_ZLIB 1 1                   # direct: the level of compression, 1 to 9, or rle (less processor time, more bytes)
+default A1_VNC_ZLIB 1 1                   # direct: the level of compression, 1 (by zlib-ng) to 9, or rle
 default A1_VNC_COMPRESSION 2 2            # x11: noVNC's compression level, 0 to 9
 default A1_VNC_QUALITY 6 6                # x11: noVNC's JPEG quality, 0 to 9
 default A1_RESIZE scale scale             # noVNC: scale (the picture is scaled) or remote (Windows takes the size of the browser's window)

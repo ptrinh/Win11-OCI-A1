@@ -135,7 +135,7 @@ The figures behind each choice are in [docs/oci-a1.md](docs/oci-a1.md).
 | `A1_SCALE` | `auto` | `100` | `direct`: the size of text and icons in per cent, 100 to 300. `auto` is 100, and a viewer that asks for more than 2000 pixels of width (a HiDPI display asking for every device pixel) gets half each way and scales it up: 28 frames a second against 20 for the full size at 200 %. |
 | `A1_VIEWER_RESIZE` | `1` | `1` | `direct`: `0` keeps `A1_RESOLUTION` whatever a viewer asks for. |
 | `A1_MAX_PIXELS` | `2304000` | | `direct`: the most pixels a viewer's request may make the screen (1920x1200). Raise it together with `A1_SCALE=200` for a sharp HiDPI picture. |
-| `A1_VNC_ZLIB` | `1` | | `direct`: compression level 1 to 9, or `rle`. |
+| `A1_VNC_ZLIB` | `1` | | `direct`: compression level 1 to 9, or `rle`. 1 is done by zlib-ng (its level 2), for 45 to 70 % of zlib's processor time and fewer bytes. |
 | `A1_VNC_PASSWORD` | none | none | VNC asks for it. Without one, anybody who reaches the port is in. |
 | `A1_VNC_COPY` | `1` | | `direct`: a piece of the picture that only moved (a dragged window, a scrolled page) is copied by the viewer. `0`: it is sent again. |
 | `A1_WEB_ORIGINS` | none | | `direct`, without a password: a page of another site does not get the screen. Behind a proxy that changes the `Host` header, the name under which you open the page; `*` lets every page in. |
@@ -285,6 +285,7 @@ each processor on a runner of that processor, about 11 minutes in all:
 | Downloaded while building | From | Pinned |
 | --- | --- | --- |
 | SDL 3, Vulkan-Headers, `stb_truetype.h` | their GitHub repositories | SHA-256, in upstream's script |
+| zlib-ng 2, python-zlib-ng 1.1.0 (zlib and PSF-2.0; its licences are in the image) | pypi.org/project/zlib-ng | SHA-256, in the Dockerfile |
 | llvm-mingw 20261215 | github.com/mstorsjo/llvm-mingw | SHA-256 |
 | zig 0.17.0 | PyPI (`ziglang`) | version |
 | Android NDK 29.0.14206865 | Google, through `sdkmanager` | version |

@@ -98,11 +98,29 @@ up to three viewers at once: after dragging, scrolling in Edge, typing, changes 
 compared with the server's picture, pixel by pixel. `guacd` used to show parts of an old picture after the size changed (14 of 35
 changes); a new size now goes out in an update of its own (0 of 35).
 
+### By what it is compressed
+
+`zlib-ng` (2.3.3 in its authors' wheel for Python, 120 KB to download, 350 KB unpacked) does level 1 of `A1_VNC_ZLIB` since 2027-01-02, with
+its own level 2. What the VNC host compressed in three sessions was recorded and compressed again, each part ended with a sync flush
+as it is sent. Processor time of one core, median of three, and what came out; zlib unpacked every one of them to what it had been:
+
+| | 188 parts of a page being scrolled, 77 MB | 142 parts of windows that open, 72 MB | 194 parts of an animation with gradients, 371 MB |
+| --- | --- | --- | --- |
+| zlib, level 1 | 241 ms, 3.17 MB | 185 ms, 2.66 MB | 2384 ms, 66.5 MB |
+| ISA-L 1.9.1 (`isal`), level 1 | 91 ms, 3.27 MB | 82 ms, 2.80 MB | 1170 ms, 75.6 MB |
+| zlib-ng, level 1 | 79 ms, 3.99 MB | 66 ms, 3.42 MB | 1084 ms, 96.5 MB |
+| **zlib-ng, level 2** | 102 ms, 2.50 MB | 87 ms, 2.24 MB | 1597 ms, 61.8 MB |
+
+It is the only one that takes less than zlib in both. ISA-L would save some more processor time where much changes, for a seventh more
+bytes: that animation in Edge, 30 frames a second, took the container 106 to 116 % of a core with zlib, 95 to 104 % with zlib-ng and
+90 to 95 % with ISA-L, at 10.6, 9.8 and 12.0 MB a second. Scrolled text was within the noise of the whole container: little is left
+to compress there once moved parts go as copies.
+
 ## Settings that were tried
 
 | Setting | Measured | Default |
 | --- | --- | --- |
-| `A1_VNC_ZLIB` 1 / `rle` / 6, dragging | 66 % / 70 % / 83 % of a core, 2.4 / 5.0 / 1.9 MB a second | 1. `rle` (run lengths and Huffman only) did **not** help: twice the bytes for the same processor time |
+| `A1_VNC_ZLIB` 1 / `rle` / 6, dragging (all by zlib, before copies) | 66 % / 70 % / 83 % of a core, 2.4 / 5.0 / 1.9 MB a second | 1. `rle` (run lengths and Huffman only) did **not** help: twice the bytes for the same processor time |
 | `A1_WALLPAPER` `none` / `keep`, dragging | 2.4 / 5.1 MB a second, 59 / 66 % | `none` |
 | `A1_RENDERER` `warp` / `lavapipe`, GDI programs (Explorer, Notepad) | 60 / 63 % dragging, 23 / 29 % scrolling | `warp`: **no difference** beyond noise |
 | `A1_RENDERER` `warp` / `lavapipe`, Edge scrolling a long page | 18.8 / 15.9 frames a second, 66 / 65 % | `warp`: no difference here either. `A1_RENDER_THREADS` was therefore not explored |

@@ -17,7 +17,7 @@ compressed once and sent, and nothing is composed while nobody looks.
   vnc_host.py stats                counters, as JSON
 
 Settings (environment): A1_RESOLUTION, A1_SCALE, A1_VIEWER_RESIZE, A1_MAX_PIXELS, A1_FPS, A1_VNC_PORT (5900), A1_VNC_PASSWORD,
-A1_VNC_ZLIB (the level of compression, 1 to 9, or rle), A1_IDLE_HIDE (1: tell Windows that nobody
+A1_VNC_ZLIB (the level of compression, 1 to 9, or rle; 1 is zlib-ng's level 2 where that is installed), A1_IDLE_HIDE (1: tell Windows that nobody
 looks while no viewer is connected), A1_VNC_COPY (0: send what moved again instead of a copy), A1_WEB (the folder with noVNC's
 files), A1_WEB_PORT (8080), A1_WEB_ORIGINS, POCKETNT_ROOT, and all that PocketNT reads itself.
 
@@ -38,6 +38,12 @@ import time
 import zlib
 
 import numpy as np
+
+# The same format as zlib's for 45 to 70 % of its processor time. Without it, zlib does the work.
+try:
+    from zlib_ng import zlib_ng
+except ImportError:
+    zlib_ng = None
 
 CONTROL = "\0a1.vnc-host"
 ENC_RAW, ENC_COPY_RECT, ENC_ZLIB, ENC_TIGHT = 0, 1, 6, 7
@@ -272,6 +278,15 @@ def vnc_auth_response(password, challenge):
     raw = password.encode("latin-1", "replace")[:8].ljust(8, b"\0")
     key = bytes(int(f"{b:08b}"[::-1], 2) for b in raw)
     return des_encrypt_block(key, challenge[:8]) + des_encrypt_block(key, challenge[8:16])
+
+
+def compressor():
+    how = os.environ.get("A1_VNC_ZLIB", "1")
+    if how == "rle":   # only runs of equal bytes and Huffman codes: more bytes than level 1
+        return zlib.compressobj(1, zlib.DEFLATED, 15, 9, zlib.Z_RLE)
+    level = min(9, max(1, int(how)))
+    # Its level 2 and not 1, which is for a third more bytes than zlib's 1. This one is for fewer.
+    return zlib_ng.compressobj(2) if level == 1 and zlib_ng else zlib.compressobj(level)
 
 
 def compact(n):
@@ -677,10 +692,7 @@ class Client:
         self.size = (0, 0)
         self.generation = -1
         self.shape = None
-        how = os.environ.get("A1_VNC_ZLIB", "1")
-        # "rle": only runs of equal bytes and Huffman codes, which costs less processor time and more bytes than level 1.
-        self.streams = [zlib.compressobj(1, zlib.DEFLATED, 15, 9, zlib.Z_RLE) if how == "rle" else zlib.compressobj(min(9, max(1, int(how))))
-                        for _ in range(2)]
+        self.streams = [compressor() for _ in range(2)]
         self.buttons, self.at = 0, (0, 0)
         self.text = None     # the clipboard of Windows, to be sent
         self.down = {}
