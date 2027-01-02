@@ -910,6 +910,41 @@ static void replace_calls(const Section& sec, u64 base) {
     PN_INFO("[image] %d system calls of %s replaced", changed, path.c_str());
 }
 
+#ifdef __aarch64__
+// Stubs that go to the kernel without a signal (syscall.hpp). Those of x64 programs in win32u.dll are longer, and stay.
+static void make_direct(const Section& sec, u64 base) {
+    const std::string& path = sec.host_path;
+    const char* name = path.c_str() + path.rfind('/') + 1;  // with no slash, from 0
+    if (sec.img.x86() || (strcasecmp(name, "ntdll.dll") != 0 && strcasecmp(name, "win32u.dll") != 0)) return;
+    int changed = 0;
+    for (auto& s : sec.img.sections) {
+        if (!(s.chars & 0x20000000)) continue;  // IMAGE_SCN_MEM_EXECUTE
+        const u64 from = align_up(base + s.va, 16), to = align_down(base + s.va + std::min(s.vsize, s.raw_size), 16);
+        for (u64 page = align_down(from, kPage); page < to; page += kPage) {
+            std::vector<u32> code;  // a copy of the page once there is a stub: Android runs no changed page of a file
+            for (u64 at = std::max(page, from); at < std::min(to, page + kPage); at += 16) {
+                const u32* p = gp<u32>(at);
+                if ((p[0] & 0xFFE0001F) != kSvc || (p[0] >> 5 & 0xFFFF) >= 0x2000 || p[1] != 0xD65F03C0 || p[2] || p[3]) continue;
+                if (code.empty()) code.assign(gp<u32>(page), gp<u32>(page + kPage));
+                u32* to_change = &code[(at - page) / 4];
+                to_change[0] ^= kSvc ^ kDirectNumber;
+                std::memcpy(to_change + 1, kDirectRest, sizeof kDirectRest);
+                cpu_direct_stub(p[0] >> 5 & 0xFFFF, at);
+                ++changed;
+            }
+            if (code.empty()) continue;
+            void* there = gp<void>(page);
+            if (mmap(there, kPage, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0) == MAP_FAILED)
+                fatal("cannot change %s: %s", path.c_str(), strerror(errno));
+            std::memcpy(there, code.data(), kPage);
+            if (mprotect(there, kPage, PROT_READ | PROT_EXEC) != 0) fatal("cannot change %s: %s", path.c_str(), strerror(errno));
+            __builtin___clear_cache(gp<char>(page), gp<char>(page + kPage));
+        }
+    }
+    PN_INFO("[image] %d system calls of %s go to the kernel without a signal", changed, path.c_str());
+}
+#endif
+
 #ifdef __x86_64__
 // wow64cpu.dll loads GS with a selector before it goes to 32-bit code. On Windows the TEB stays its base; on Linux it would be 0.
 // 32-bit code does not use GS: it is left alone.
@@ -932,6 +967,9 @@ static void keep_gs(const Section& sec, u64 base) {
 static NTSTATUS map_and_prepare(const std::shared_ptr<Section>& sec, u64& base, u64 zero_bits) {
     const NTSTATUS s = map_image_impl(sec, base, zero_bits);
     if (g_untrapped && nt_success(s)) replace_calls(*sec, base);
+#ifdef __aarch64__
+    if (g_direct && nt_success(s)) make_direct(*sec, base);
+#endif
 #ifdef __x86_64__
     if (g_wow && nt_success(s) && upcase(sec->nt_path).ends_with(u"\\WOW64CPU.DLL")) keep_gs(*sec, base);
 #endif

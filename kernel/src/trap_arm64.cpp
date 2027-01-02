@@ -650,7 +650,82 @@ std::string cpu_callers(ucontext_t* uc, int most) {
     return bt;
 }
 
-void cpu_thread_init(Thread&) {}
+// ---- system calls without a signal ----
+// enter_arm64.S has the way in and out, and where in a ucontext_t the registers are.
+
+extern "C" void pn_direct_entry();
+static_assert(offsetof(ucontext_t, uc_mcontext) + offsetof(mcontext_t, regs) == 184 && offsetof(mcontext_t, sp) == 256 &&
+              offsetof(mcontext_t, pc) == 264 && offsetof(mcontext_t, pstate) == 272 && offsetof(mcontext_t, __reserved) == 288 &&
+              offsetof(fpsimd_context, fpsr) == 8 && offsetof(fpsimd_context, vregs) == 16);
+
+// As Linux puts it on a stack for a signal: rt_sigreturn takes it from there.
+struct DirectFrame {
+    siginfo_t info;
+    ucontext_t uc;
+};
+static_assert(offsetof(DirectFrame, uc) == 128);
+
+static std::atomic<u64> g_stubs[0x2000];
+void cpu_direct_stub(u32 number, u64 at) {
+    u64 none = 0;  // the DLL that programs call is mapped before any other copy of it
+    g_stubs[number].compare_exchange_strong(none, at);
+}
+void cpu_direct_unmapped(u64 at, u64 size) {
+    if (!g_direct) return;
+    for (auto& s : g_stubs)
+        if (s.load(std::memory_order_relaxed) - at < size) s = 0;
+}
+
+static ucontext_t* direct_context(const Thread& th) {
+    const u64 regs = th.teb ? *gp<u64>(th.teb + kTebDirectFrame) : 0;
+    return regs ? reinterpret_cast<ucontext_t*>(regs - 184) : nullptr;
+}
+bool cpu_direct(const Thread& th, const ucontext_t* uc) { return g_direct && uc == direct_context(th); }
+
+u64 cpu_direct_next(Thread& th) {
+    if (!g_direct) return 0;
+    const size_t n = th.callouts.size();  // this callback is one of them already
+    while (th.direct_stacks.size() <= n) {
+        void* p = mmap(nullptr, kAltStack, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+        if (p == MAP_FAILED) fatal("no memory for a thread's system calls");
+        th.direct_stacks.push_back(p);
+    }
+    auto* f = reinterpret_cast<DirectFrame*>(align_down(reinterpret_cast<u64>(th.direct_stacks[n]) + kAltStack - sizeof(DirectFrame), 16));
+    auto* fp = reinterpret_cast<fpsimd_context*>(f->uc.uc_mcontext.__reserved);  // zeros follow it, which are the end
+    fp->head.magic = FPSIMD_MAGIC;
+    fp->head.size = sizeof *fp;
+    const u64 before = *gp<u64>(th.teb + kTebDirectFrame);
+    *gp<u64>(th.teb + kTebDirectFrame) = reinterpret_cast<u64>(f->uc.uc_mcontext.regs);
+    return before;
+}
+void cpu_direct_back(Thread& th, u64 before) {
+    if (g_direct) *gp<u64>(th.teb + kTebDirectFrame) = before;
+}
+void cpu_direct_gone(Thread& th) {
+    for (void* s : th.direct_stacks) munmap(s, kAltStack);
+    th.direct_stacks.clear();
+}
+
+// From pn_direct_entry. Says whether the thread goes on elsewhere than behind its call, with all registers anew.
+extern "C" bool pn_direct_call(u32 number, ucontext_t* uc) {
+    ENTER_HOST();
+    // The stub's ret. Where the stub is not any more, and a program has made a copy of it, its caller.
+    const u64 stub = number < 0x2000 ? g_stubs[number].load(std::memory_order_relaxed) : 0;
+    const u64 back = stub ? stub + 12 : uc->uc_mcontext.regs[30];
+    uc->uc_mcontext.pc = back;
+    serve(number, uc);
+    if (uc->uc_mcontext.pc == back && !(uc->uc_mcontext.pstate & ~0xF0000000ull)) return false;
+    // By way of Linux, which has an instruction to go on with any register as it should be.
+    sigaltstack(nullptr, &uc->uc_stack);
+    pthread_sigmask(SIG_SETMASK, nullptr, &uc->uc_sigmask);
+    return true;
+}
+
+void cpu_thread_init(Thread& th) {
+    if (!g_direct) return;
+    *gp<u64>(th.teb + kTebDirectEntry) = reinterpret_cast<u64>(&pn_direct_entry);
+    cpu_direct_next(th);
+}
 
 void cpu_first_context(Context& c, const Thread& th) {
     std::memset(&c, 0, sizeof c);

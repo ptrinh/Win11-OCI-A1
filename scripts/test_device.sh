@@ -364,6 +364,7 @@ for n in "${names[@]}"; do
         env=${OLD_LINUX:+POCKETNT_OLD_LINUX=1}
         [ -n "${OLD_CPU:-}" ] && env+=" POCKETNT_OLD_CPU=1"
         [ -n "${UNTRAPPED:-}" ] && env+=" POCKETNT_UNTRAPPED=1"
+        [ -n "${DIRECT_CALLS:-}" ] && env+=" POCKETNT_DIRECT_CALLS=1"
         [ "$n" = camera ] && env+=" POCKETNT_CAMERA=test"
         [ "$n" = dpi ] && env+=" POCKETNT_DPI=192 POCKETNT_SCREEN_SIZE=2560x1600"
         # A control group as a container with a processor and a half and 1 GB has it (kernel/src/hostinfo.cpp).

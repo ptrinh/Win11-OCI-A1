@@ -304,7 +304,9 @@ NTSTATUS user_callback(Call& c, u32 api, const void* in, u32 len, std::vector<u8
     // Signals land on the stack for the next depth while the callback runs. The handler
     // that is running now was entered with its stack disarmed (SS_AUTODISARM), which is
     // what lets us register another; its sigreturn brings its own back.
-    while (th->callout_stacks.size() <= depth) {
+    // A call without a signal leaves the signal stack as it is: nothing is on it.
+    const bool direct = cpu_direct(*th, c.uc);
+    while (!direct && th->callout_stacks.size() <= depth) {
         void* p = new_signal_stack();
         if (!p) return st::NO_MEMORY;
         th->callout_stacks.push_back(p);
@@ -316,12 +318,14 @@ NTSTATUS user_callback(Call& c, u32 api, const void* in, u32 len, std::vector<u8
     th->callouts.push_back(&co);
     u32 locked = win32k::user_unlock_all();  // user code runs without the user lock
     ucontext_t* call = th->in_call.exchange(nullptr);  // it is in its program for as long
-    if (JUMP_HERE(co.back, true) == 0) {
-        set_signal_stack(th->callout_stacks[depth]);
+    const u64 calls = cpu_direct_next(*th);
+    if (JUMP_HERE(co.back, !direct) == 0) {
+        if (!direct) set_signal_stack(th->callout_stacks[depth]);
         cpu_enter_callback(c, sp);
     }
     ENTER_HOST();
-    signal_stack_back(th, depth);
+    if (!direct) signal_stack_back(th, depth);
+    cpu_direct_back(*th, calls);
     th->in_call.store(call);
     win32k::user_relock(locked);
     th->callouts.pop_back();
@@ -334,7 +338,8 @@ u64 guest_call(Call& c, u64 fn, std::initializer_list<u64> args) {
     if (!th || !fn) return 0;
     size_t depth = th->callouts.size();
     if (depth >= 64) return 0;
-    while (th->callout_stacks.size() <= depth) {
+    const bool direct = cpu_direct(*th, c.uc);
+    while (!direct && th->callout_stacks.size() <= depth) {
         void* p = new_signal_stack();
         if (!p) return 0;
         th->callout_stacks.push_back(p);
@@ -342,12 +347,14 @@ u64 guest_call(Call& c, u64 fn, std::initializer_list<u64> args) {
     Thread::Callout co;
     th->callouts.push_back(&co);
     u32 locked = win32k::user_unlock_all();  // user code runs without the user lock
-    if (JUMP_HERE(co.back, true) == 0) {
-        set_signal_stack(th->callout_stacks[depth]);
+    const u64 calls = cpu_direct_next(*th);
+    if (JUMP_HERE(co.back, !direct) == 0) {
+        if (!direct) set_signal_stack(th->callout_stacks[depth]);
         cpu_enter_function(c, fn, args);
     }
     ENTER_HOST();
-    signal_stack_back(th, depth);
+    if (!direct) signal_stack_back(th, depth);
+    cpu_direct_back(*th, calls);
     win32k::user_relock(locked);
     th->callouts.pop_back();
     u64 r = 0;
@@ -551,9 +558,16 @@ static void on_sigsys(int, siginfo_t* si, void* ucv) {
         g_probe = 0;
         return;
     }
-    if (t_self) t_self->in_call.store(uc);
     u32 number = 0;
-    if (!cpu_service(uc, number)) dump_and_die("unexpected system call", si, uc);
+    if (!cpu_service(uc, number)) {
+        if (t_self) t_self->in_call.store(uc);
+        dump_and_die("unexpected system call", si, uc);
+    }
+    serve(number, uc);
+}
+
+void serve(u32 number, ucontext_t* uc) {
+    if (t_self) t_self->in_call.store(uc);
     Call c{uc, t_self};
     dispatch_syscall(number, c);
     if (stopped()) park();
@@ -647,6 +661,9 @@ static void install_seccomp() {
     g_untrapped = cpu_misses_calls();
     if (g_untrapped) PN_INFO("[trap] this Linux does not pass every svc to the filter: Windows' DLLs get another instruction");
     if (std::getenv("POCKETNT_UNTRAPPED")) g_untrapped = true;  // for tests
+#ifdef __aarch64__
+    if (const char* e = std::getenv("POCKETNT_DIRECT_CALLS"); e && *e == '1') g_direct = !g_untrapped && !g_old_signal_stack;
+#endif
 }
 
 // Without the handler the question where a thread is would end its process.
@@ -759,6 +776,7 @@ void run_initial_thread(Thread* th, const Context& ctx) {
     sigaltstack(&ss, nullptr);
     munmap(th->altstack, kAltStack);
     for (void* s : th->callout_stacks) munmap(s, kAltStack);
+    cpu_direct_gone(*th);
     while (main_thread) pause();
     t_self = nullptr;  // the object may go now, and with it what x18 points to
     ENTER_HOST();

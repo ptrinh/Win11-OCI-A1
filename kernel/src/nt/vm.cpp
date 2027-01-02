@@ -380,6 +380,20 @@ static size_t swap_calls(u64 data, u64 n, u64 address, u32 from, u32 to, bool on
     return found;
 }
 
+// The same for stubs that go to the kernel without a signal (g_direct): who reads them through a service sees what the file has. Nothing
+// is to be done for a write: a copy of what was read works anywhere, by a signal.
+static void show_calls(u64 data, u64 n, u64 address) {
+    if (!g_direct) return;
+    for (u64 at = -address & 15; at + 8 <= n; at += 16) {
+        u32 code[4] = {};
+        const u64 part = std::min<u64>(n - at, sizeof code);
+        std::memcpy(code, gp<u8>(data + at), part);
+        if (!is_direct_call(code[0], code[1])) continue;
+        code[0] ^= kSvc ^ kDirectNumber, code[1] = 0xD65F03C0, code[2] = code[3] = 0;
+        std::memcpy(gp<u8>(data + at), code, part);
+    }
+}
+
 // Another process's memory: a child's, through the host, with a ke RPC fallback if ptrace/process_vm_* is denied.
 static NTSTATUS remote_copy_rpc(Process& p, u64 remote, u64 local, u64 n, u64 done_out, bool write) {
     constexpr u64 kChunk = 64u << 10;
@@ -447,10 +461,12 @@ NTSTATUS remote_copy(Process& p, u64 remote, u64 local, u64 n, u64 done_out, boo
         u64 done = 0;
         const NTSTATUS s = remote_copy_rpc(p, remote, local, n, reinterpret_cast<u64>(&done), write);
         if (!write && done && g_untrapped) swap_calls(local, done, remote, kHvc, kSvc);
+        if (!write) show_calls(local, done, remote);
         if (done_out) *gp<u64>(done_out) = done;
         return s;
     }
     if (!write && k > 0 && g_untrapped) swap_calls(local, static_cast<u64>(k), remote, kHvc, kSvc);
+    if (!write && k > 0) show_calls(local, static_cast<u64>(k), remote);
     if (done_out) *gp<u64>(done_out) = k > 0 ? static_cast<u64>(k) : 0;
     if (k < 0) {
         PN_INFO("[vm] %s of child pid %d at %llx (%llu bytes) failed: %s", write ? "write" : "read",
@@ -469,6 +485,7 @@ NTSYS(NtReadVirtualMemory) {
     if (!AddressSpace::get().readable(c.arg(1), n)) return st::PARTIAL_COPY;
     std::memcpy(gp<void>(c.arg(2)), gp<void>(c.arg(1)), n);
     if (g_untrapped) swap_calls(c.arg(2), n, c.arg(1), kHvc, kSvc);
+    show_calls(c.arg(2), n, c.arg(1));
     if (c.arg(4)) *gp<u64>(c.arg(4)) = n;
     return st::SUCCESS;
 }

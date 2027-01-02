@@ -116,6 +116,7 @@ struct Thread : Object {
     struct Callout;
     std::vector<Callout*> callouts;
     std::vector<void*> callout_stacks;
+    std::vector<void*> direct_stacks;  // for system calls without a signal: one, and one for each callback in progress (cpu.hpp)
     void* win32 = nullptr;  // win32k's per-thread state
     // For Windows' translator: this thread may write to translated code, and what the kernel wrote to for it (trap.cpp).
     bool writes_code = false;

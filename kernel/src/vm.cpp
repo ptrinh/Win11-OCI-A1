@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "cpu.hpp"
 #include "file.hpp"
 #include "image.hpp"
 #include "log.hpp"
@@ -808,6 +809,7 @@ NTSTATUS AddressSpace::unmap_view(u64 base, bool leave_placeholder) {
     if (a->second.behind) drop_behind(ab + a->second.size, a->second.behind);
     if (leave_placeholder) return to_placeholder(ab, a->second.size), st::SUCCESS;
     munmap(reinterpret_cast<void*>(ab), a->second.size);
+    if (a->second.type == MEM_IMAGE) cpu_direct_unmapped(ab, a->second.size);
     regions_.erase(regions_.lower_bound(ab), regions_.lower_bound(ab + a->second.size));
     freed(ab);
     ec_mark(ab, a->second.size, false);

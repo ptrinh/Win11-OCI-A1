@@ -118,6 +118,25 @@ u32* doorbell(const Thread& th);
 bool translating(const Thread& th, ucontext_t* uc);
 bool cpu_going_to_translator(ucontext_t* uc);
 
+// System calls without a signal (g_direct in syscall.hpp). A call has its registers in a ucontext_t, as one that came by a signal has,
+// at the top of a stack that is for this alone. The signal stack is free all the while. In a callback the program's calls go to the
+// next such stack.
+#ifdef __x86_64__
+inline bool cpu_direct(const Thread&, const ucontext_t*) { return false; }
+inline u64 cpu_direct_next(Thread&) { return 0; }
+inline void cpu_direct_back(Thread&, u64) {}
+inline void cpu_direct_gone(Thread&) {}
+inline void cpu_direct_unmapped(u64, u64) {}
+#else
+bool cpu_direct(const Thread& th, const ucontext_t* uc);  // this call is one
+u64 cpu_direct_next(Thread& th);                          // before a callback
+void cpu_direct_back(Thread& th, u64 before);             // after it, with what the other one gave
+void cpu_direct_gone(Thread& th);
+void cpu_direct_stub(u32 number, u64 at);                 // where a service's stub is
+void cpu_direct_unmapped(u64 at, u64 size);               // nothing is there any more
+#endif
+void serve(u32 number, ucontext_t* uc);  // does a system call, and all that comes before the program goes on
+
 int set_signal_stack_old(const stack_t& ss);  // on a Linux without SS_AUTODISARM
 bool cpu_misses_calls();                      // seccomp's filter does not see every system call
 extern volatile u64 g_probe;                  // where its test makes a system call; 0 once it was seen

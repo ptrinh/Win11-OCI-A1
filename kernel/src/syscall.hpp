@@ -27,6 +27,14 @@ void bind_syscalls(u64 image_base, const char* image_name);
 // every one to the filter, map_image() makes them hvc #number, which no program may use, so that it faults.
 constexpr u32 kSvc = 0xD4000001, kHvc = 0xD4000002;
 inline bool g_untrapped = false;
+// With POCKETNT_DIRECT_CALLS=1, on ARM64, map_image() makes each stub of ntdll.dll and win32u.dll go to the kernel by itself, without a
+// signal: a stub is svc #number; ret and eight bytes of zeros, and this has room in it. The TEB says where the kernel is, in a part of its
+// last page that Windows has no use for, and where the registers go. Every other svc raises its signal as before.
+constexpr u32 kDirectNumber = 0xD2800010;  // movz x16, #number
+constexpr u32 kDirectRest[] = {0xF94FFE51, 0xD61F0220, 0xD65F03C0};  // ldr x17, [x18, #kTebDirectEntry]; br x17; ret
+constexpr u32 kTebDirectFrame = 0x1FF0, kTebDirectEntry = 0x1FF8;
+inline bool g_direct = false;
+constexpr bool is_direct_call(u32 insn, u32 next) { return (insn & 0xFFE0001F) == kDirectNumber && next == kDirectRest[0]; }
 constexpr bool is_service_call(u32 insn) { return (insn & 0xFFE0001F) == kSvc || (insn & 0xFFE0001F) == kHvc; }
 // Whether a function of theirs begins as one that calls a service, and which.
 inline bool service_stub(u64 at, u32& number) {
@@ -39,7 +47,7 @@ inline bool service_stub(u64 at, u32& number) {
 #else
     const u32 insn = *gp<u32>(at);
     number = insn >> 5 & 0xFFFF;
-    return is_service_call(insn);
+    return is_service_call(insn) || (g_direct && is_direct_call(insn, *gp<u32>(at + 4)));
 #endif
 }
 void dispatch_syscall(u32 ssn, Call& c);

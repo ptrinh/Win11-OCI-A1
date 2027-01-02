@@ -245,6 +245,11 @@ jobs:
         run: |
           sudo prlimit --pid $$ --nice=40
           X86=1 OLD_CPU=1 GPU=llvmpipe ./scripts/test_local.sh
+      - name: With system calls that need no signal
+        if: ${{ !cancelled() && matrix.cpu == 'arm64' }}
+        run: |
+          sudo prlimit --pid $$ --nice=40  # as Android: a process may take back a lower priority
+          DIRECT_CALLS=1 GPU=llvmpipe ./scripts/test_local.sh
       - name: As on an ARMv8.0 processor
         if: ${{ !cancelled() && matrix.cpu == 'arm64' }}
         run: |
