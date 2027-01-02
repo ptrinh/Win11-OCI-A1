@@ -127,7 +127,7 @@ jobs:
       - name: Scripts parse
         run: |
           for f in docker/entrypoint.sh scripts/a1-host-memory.sh scripts/a1-machines.sh; do bash -n "$f"; done
-          python3 -m py_compile docker/measure.py docker/vnc_host.py
+          python3 -m py_compile docker/measure.py docker/vnc_host.py docker/test_vnc_host.py
       - uses: actions/download-artifact@v4
         if: needs.programs.result == 'success'
         with: {name: 'linux-${{ matrix.cpu }}-archive', path: dist}
@@ -153,6 +153,8 @@ jobs:
           found=$(docker run --rm --entrypoint sh "$image" -c "find / -xdev \( -iname '*.exe' -o -iname '*.dll' -o -iname '*.esd' -o -iname '*.wim' -o -iname '*.sys' -o -iname '*.mui' \) 2>/dev/null | grep -v '^/opt/pocketnt/windows\(32\)\?/pnt[a-z0-9]*\.\(dll\|exe\)$' || true")
           if [ -n "$found" ]; then echo "unexpected files:"; echo "$found"; exit 1; fi
           docker run --rm --entrypoint sh "$image" -c 'cat /opt/pocketnt/ORIGIN; uname -m; ls -l /opt/pocketnt /opt/pocketnt/windows /opt/pocketnt/windows32'
+      - name: The screen's server, with a picture of its own in place of Windows
+        run: docker run --rm --entrypoint python3 -v "$PWD/docker:/t:ro" -e PYTHONDONTWRITEBYTECODE=1 local/win11-oci-a1:test /t/test_vnc_host.py
       # What can be tried without Windows. Windows is not downloaded here: that needs a person who has a license and accepts Microsoft's terms.
       - name: It starts as far as it can without Windows
         run: |

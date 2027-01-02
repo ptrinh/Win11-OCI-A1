@@ -17,8 +17,9 @@ compressed once and sent, and nothing is composed while nobody looks.
   vnc_host.py stats                counters, as JSON
 
 Settings (environment): A1_RESOLUTION, A1_SCALE, A1_VIEWER_RESIZE, A1_MAX_PIXELS, A1_FPS, A1_VNC_PORT (5900), A1_VNC_PASSWORD,
-A1_VNC_ZLIB (the level of compression, 1 to 9, or rle), A1_IDLE_HIDE (1: tell Windows that nobody
-looks while no viewer is connected), POCKETNT_ROOT, and all that PocketNT reads itself.
+A1_VNC_ZLIB (the level of compression, 1 to 9, or rle; 1 is zlib-ng's level 2 where that is installed), A1_IDLE_HIDE (1: tell Windows that nobody
+looks while no viewer is connected), A1_VNC_COPY (0: send what moved again instead of a copy), A1_WEB (the folder with noVNC's
+files), A1_WEB_PORT (8080), A1_WEB_ORIGINS, POCKETNT_ROOT, and all that PocketNT reads itself.
 
 Encodings, by what the viewer offers: Tight (zlib and fills, what noVNC uses), else Zlib (what
 Apache Guacamole offers by default), else Raw. The pointer's shape goes to viewers that draw it
@@ -38,8 +39,14 @@ import zlib
 
 import numpy as np
 
+# The same format as zlib's for 45 to 70 % of its processor time. Without it, zlib does the work.
+try:
+    from zlib_ng import zlib_ng
+except ImportError:
+    zlib_ng = None
+
 CONTROL = "\0a1.vnc-host"
-ENC_RAW, ENC_ZLIB, ENC_TIGHT = 0, 6, 7
+ENC_RAW, ENC_COPY_RECT, ENC_ZLIB, ENC_TIGHT = 0, 1, 6, 7
 ENC_CURSOR, ENC_DESKTOP_SIZE, ENC_EXT_DESKTOP_SIZE = -239, -223, -308
 
 # ---- keys: X11 keysym -> Windows virtual-key code, as pocketnt-desktop maps a US keyboard ----
@@ -273,6 +280,15 @@ def vnc_auth_response(password, challenge):
     return des_encrypt_block(key, challenge[:8]) + des_encrypt_block(key, challenge[8:16])
 
 
+def compressor():
+    how = os.environ.get("A1_VNC_ZLIB", "1")
+    if how == "rle":   # only runs of equal bytes and Huffman codes: more bytes than level 1
+        return zlib.compressobj(1, zlib.DEFLATED, 15, 9, zlib.Z_RLE)
+    level = min(9, max(1, int(how)))
+    # Its level 2 and not 1, which is for a third more bytes than zlib's 1. This one is for fewer.
+    return zlib_ng.compressobj(2) if level == 1 and zlib_ng else zlib.compressobj(level)
+
+
 def compact(n):
     """Tight's length of one to three bytes."""
     if n < 128:
@@ -280,6 +296,80 @@ def compact(n):
     if n < 16384:
         return bytes([n & 0x7F | 0x80, n >> 7])
     return bytes([n & 0x7F | 0x80, (n >> 7) & 0x7F | 0x80, n >> 14])
+
+
+def longest(good, near):
+    """The longest run of true values in a row of them that holds the place "near", as (from, to)."""
+    if not good[near]:
+        return 0, 0
+    before, after = np.flatnonzero(~good[:near]), np.flatnonzero(~good[near:])
+    return (int(before[-1]) + 1 if before.size else 0), near + (int(after[0]) if after.size else len(good) - near)
+
+
+def changed_box(old, new):
+    """The box (x, y, w, h) around what differs between two pictures of the same size, or None."""
+    differs = old != new
+    rows = np.flatnonzero(differs.any(1))
+    if not rows.size:
+        return None
+    top, bottom = int(rows[0]), int(rows[-1]) + 1
+    columns = np.flatnonzero(differs[top:bottom].any(0))
+    return int(columns[0]), top, int(columns[-1]) + 1 - int(columns[0]), bottom - top
+
+
+def alike(old, new, dx, dy):
+    """How much of a picture, by a sample of its pixels, shows what the old one had dx, dy away: 0 to 1."""
+    h, w = new.shape
+    x0, x1, y0, y1 = max(0, dx), min(w, w + dx), max(0, dy), min(h, h + dy)
+    if x1 - x0 < 64 or y1 - y0 < 32:
+        return 0
+    return float(np.count_nonzero(new[y0:y1:9, x0:x1:7] == old[y0 - dy:y1 - dy:9, x0 - dx:x1 - dx:7])) / (((y1 - y0 + 8) // 9) * ((x1 - x0 + 6) // 7))
+
+
+def same_moved(old, new, dx, dy):
+    """The box (x, y, w, h) of the new picture that shows what the old one had dx, dy away, around the middle; or None."""
+    h, w = new.shape
+    x0, x1, y0, y1 = max(0, dx), min(w, w + dx), max(0, dy), min(h, h + dy)
+    if x1 - x0 < 64 or y1 - y0 < 32:
+        return None
+    a, b = new[y0:y1, x0:x1], old[y0 - dy:y1 - dy, x0 - dx:x1 - dx]
+    mx, my = (x1 - x0) // 2, (y1 - y0) // 2
+    if not np.array_equal(a[my - 8:my + 8, mx - 16:mx + 16], b[my - 8:my + 8, mx - 16:mx + 16]):
+        return None
+    same = a == b
+    # First the columns that are the same in the rows around the middle, then the rows that are the same in all of those, then
+    # the columns again for all of these rows.
+    left, right = longest(same[my - 8:my + 8].all(0), mx)
+    top, bottom = longest(same[:, left:right].all(1), my)
+    left, right = longest(same[top:bottom].all(0), mx)
+    if (right - left) * (bottom - top) < 16384:
+        return None
+    return x0 + left, y0 + top, right - left, bottom - top
+
+
+_WEIGHTS = np.random.default_rng(1).integers(1, 1 << 31, 64, np.uint32) * np.uint32(2) + np.uint32(1)
+
+
+def scrolled(old, new):
+    """By how many rows the middle of a picture moved up (negative) or down; 0: it did not."""
+    h, w = new.shape
+    if w < 192 or h < 96:
+        return 0
+    at = w // 2 - 32
+    a = (old[:, at:at + 64] * _WEIGHTS).sum(1, dtype=np.uint32).tolist()
+    b = (new[:, at:at + 64] * _WEIGHTS).sum(1, dtype=np.uint32).tolist()
+    where = {}
+    for i, v in enumerate(a):
+        where[v] = -1 if v in where else i   # only rows that are there once say where they went
+    votes = {}
+    for i, v in enumerate(b):
+        was = where.get(v, -1)
+        if was >= 0:
+            votes[i - was] = votes.get(i - was, 0) + 1
+    if not votes:
+        return 0
+    best = max(votes, key=votes.get)
+    return best if votes[best] >= 8 else 0
 
 
 def unite(rects, limit=6):
@@ -329,9 +419,13 @@ class Windows:
         self.ended = False
         self.clip = None
         self.seen = True
+        self.look_lock = threading.Lock()
         self.memory = None
         self.stats = {"frames": 0, "pixels": 0, "updates": 0, "bytes": 0, "started": time.time()}
         self.last_given = 0.0
+        self.points = []              # where the pointer was lately: what is dragged moves as it does
+        self.dragged = (0, 0)
+        self.copies = os.environ.get("A1_VNC_COPY", "1") == "1"
 
     # -- start --
     def begin(self):
@@ -395,14 +489,17 @@ class Windows:
         except OSError:
             pass
 
-    def look(self, now):
-        """Whether anybody sees the picture: Windows composes none otherwise."""
-        if not self.idle_hide or now == self.seen or not self.there:
-            return
-        self.seen = now
-        self.say(f"z {self.want[0]} {self.want[1]} {self.dpi}" if now else "z 0 0")
-        if now:
-            self.say("g")
+    def look(self):
+        """Whether anybody sees the picture: Windows composes none otherwise. One at a time, or a viewer that leaves while
+        another one comes would have the last word."""
+        with self.look_lock:
+            now = bool(self.clients)
+            if not self.idle_hide or now == self.seen or not self.there:
+                return
+            self.seen = now
+            # No "g" with it: the kernel counts one for each of its "d". One too many, and it takes the count for that of a
+            # display that has stopped: it waits for a second, and from then on draws into the picture while it is read here.
+            self.say(f"z {self.want[0]} {self.want[1]} {self.dpi}" if now else "z 0 0")
 
     def resize(self, w, h):
         """What a viewer asks the screen to be. Returns whether it is taken at all."""
@@ -456,6 +553,7 @@ class Windows:
         with self.lock:
             self.memory, self.view = memory, view
             self.shadow = view.copy()
+            self.view32, self.shadow32 = (a.view(np.uint32)[:, :, 0] for a in (view, self.shadow))   # a pixel as one number
             self.size = (w, h)
             self.generation += 1
             self.lock.notify_all()
@@ -473,17 +571,27 @@ class Windows:
             w, h = min(w, sw - x), min(h, sh - y)
             if w > 0 and h > 0 and self.shadow is not None:
                 with self.lock:
-                    self.shadow[y:y + h, x:x + w] = self.view[y:y + h, x:x + w]
                     self.stats["frames"] += 1
                     self.stats["pixels"] += w * h
-                for c in list(self.clients):
-                    c.damage((x, y, w, h))
+                    # Read once. The kernel waits for the "g", but for a second at most, and what it drew between two looks
+                    # would be taken for sent.
+                    new = self.view32[y:y + h, x:x + w].copy()
+                    copy, rects = self.what_changed(x, y, self.shadow32[y:y + h, x:x + w], new)
+                    self.shadow32[y:y + h, x:x + w] = new
+                    if copy or rects:   # with the lock: a viewer's picture is the shadow of some moment, or a copy in it would go wrong
+                        for c in list(self.clients):
+                            c.damage(copy, rects)
             # The next picture is composed once this one was taken: so many a second, and no more.
             wait = self.last_given + 1 / self.fps - time.monotonic()
             if wait > 0:
                 time.sleep(wait)
             self.last_given = time.monotonic()
             self.say("g")
+        elif line.startswith("c "):   # the pointer, as the picture that comes next knows it
+            try:
+                self.points = (self.points + [tuple(map(int, line.split()[1:3]))])[-5:]
+            except ValueError:
+                pass
         elif line.startswith("q "):
             try:
                 self.cursor = int(line.split()[1])
@@ -495,7 +603,7 @@ class Windows:
             self.there = True
             for p in self.programs:
                 self.open(p) if os.path.exists(p) else self.run([p])
-            self.look(bool(self.clients))
+            self.look()
         elif line.startswith("p "):
             text, i, t = line[2:], 0, []
             while i < len(text):
@@ -513,6 +621,43 @@ class Windows:
                 self.ended = True
         elif line.startswith("s "):
             print("[a1] Windows says:", line[2:], flush=True)
+
+    def what_changed(self, x, y, old, new):
+        """What a viewer needs for the part that the kernel says changed: (x, y, w, h, from x, from y) of a piece that only
+        moved, or None, and the boxes that are new. The kernel's part is the union of all that programs drew again, which is often
+        more than what looks different: a window that is dragged or a page that scrolls is the same picture at another place."""
+        h, w = new.shape
+        copy = None
+        if self.copies and w * h >= 40000 and any(ENC_COPY_RECT in c.encodings for c in self.clients):
+            # A window follows the pointer, but a picture or two behind it: any two of the last places may be the ones.
+            p = self.points
+            ways = {(a[0] - b[0], a[1] - b[1]) for i, a in enumerate(p) for b in p[:i]}
+            # Once one was found, the part that changed tells: it is as large as the window with its shadow, and the way it went.
+            ax, ay = w - self.dragged[0], h - self.dragged[1]
+            if 0 <= ax < 400 and 0 <= ay < 400:
+                ways |= {(sx * ax, sy * (ay + near)) for sx in (1, -1) for sy in (1, -1) for near in (-1, 0, 1)}
+            ways.add((0, scrolled(old, new)))
+            ways.discard((0, 0))
+            # An empty area looks the same wherever it went, so the sample does not always tell the right one from its neighbours.
+            for score, way in sorted(((alike(old, new, *way), way) for way in ways), reverse=True)[:4]:
+                box = same_moved(old, new, *way) if score > 0.5 else None
+                if box and (not copy or box[2] * box[3] > copy[2] * copy[3]):
+                    copy, by = box, way
+                if copy and copy[2] * copy[3] > w * h * 3 // 4:
+                    break
+        if not copy:
+            box = changed_box(old, new)
+            return None, [(x + box[0], y + box[1], box[2], box[3])] if box else []
+        cx, cy, cw, ch = copy
+        self.dragged = (w - abs(by[0]), h - abs(by[1]))
+        rects = []
+        for bx, by_, bw, bh in ((0, 0, w, cy), (0, cy + ch, w, h - cy - ch), (0, cy, cx, ch), (cx + cw, cy, w - cx - cw, ch)):
+            if bw > 0 and bh > 0:
+                box = changed_box(old[by_:by_ + bh, bx:bx + bw], new[by_:by_ + bh, bx:bx + bw])
+                if box:
+                    rects.append((x + bx + box[0], y + by_ + box[1], box[2], box[3]))
+        self.stats["copied"] = self.stats.get("copied", 0) + cw * ch
+        return (x + cx, y + cy, cw, ch, x + cx - by[0], y + cy - by[1]), rects
 
     def give_clip(self, text):
         if not self.there or not text or text == self.clip or len(text) > 1 << 20:
@@ -539,6 +684,7 @@ class Client:
         self.send_lock = threading.Lock()
         self.wanted = False
         self.dirty = []
+        self.copies = []              # pieces that moved, one after the other, before all that is in dirty
         self.full = True
         self.closed = False
         self.encodings = []
@@ -546,11 +692,9 @@ class Client:
         self.size = (0, 0)
         self.generation = -1
         self.shape = None
-        how = os.environ.get("A1_VNC_ZLIB", "1")
-        # "rle": only runs of equal bytes and Huffman codes, which costs less processor time and more bytes than level 1.
-        self.streams = [zlib.compressobj(1, zlib.DEFLATED, 15, 9, zlib.Z_RLE) if how == "rle" else zlib.compressobj(min(9, max(1, int(how))))
-                        for _ in range(2)]
-        self.buttons = 0
+        self.streams = [compressor() for _ in range(2)]
+        self.buttons, self.at = 0, (0, 0)
+        self.text = None     # the clipboard of Windows, to be sent
         self.down = {}
         self.mods = set()
         self.answer = None   # to a viewer that asked for a size
@@ -573,19 +717,29 @@ class Client:
         with self.cond:
             self.cond.notify_all()
 
-    def damage(self, rect):
+    def damage(self, copy, rects):
         with self.cond:
-            self.dirty.append(rect)
-            if len(self.dirty) > 24:
+            if copy and not self.full:
+                x, y, cw, ch, fx, fy = copy
+                if ENC_COPY_RECT in self.encodings and len(self.copies) < 8:
+                    # What the viewer does not have yet of the piece goes with it: the same boxes, moved as it is.
+                    for bx, by, bw, bh in list(self.dirty):
+                        x0, y0, x1, y1 = max(bx, fx), max(by, fy), min(bx + bw, fx + cw), min(by + bh, fy + ch)
+                        if x1 > x0 and y1 > y0:
+                            self.dirty.append((x0 + x - fx, y0 + y - fy, x1 - x0, y1 - y0))
+                    self.copies.append(copy)
+                else:
+                    self.dirty.append(copy[:4])
+            self.dirty += rects
+            if len(self.dirty) > 64:
                 self.dirty = unite(self.dirty, 1)
             self.cond.notify_all()
 
     def cut(self, text):
-        data = text.encode("latin-1", "replace")
-        try:
-            self.send(struct.pack(">B3xI", 3, len(data)) + data)
-        except OSError:
-            pass
+        """Left to this viewer's own thread: the one that calls is the kernel's, and a viewer that takes nothing would hold up all."""
+        with self.cond:
+            self.text = text
+            self.cond.notify_all()
 
     def handshake(self):
         self.send(b"RFB 003.008\n")
@@ -661,7 +815,9 @@ class Client:
                 self.pointer(mask, x, y)
             elif kind == 6:
                 (n,) = struct.unpack(">3xI", self.recv(7))
-                w.give_clip(self.recv(n).decode("latin-1")) if n <= 1 << 20 else self.recv(n)
+                if n > 1 << 20:
+                    raise EOFError("a clipboard of more than 1 MB")
+                w.give_clip(self.recv(n).decode("latin-1"))
             elif kind == 251:  # SetDesktopSize
                 width, height, screens = struct.unpack(">xHHBx", self.recv(7))
                 self.recv(16 * screens)
@@ -702,7 +858,7 @@ class Client:
                 w.say(line)
         held = (mask & 1) | ((mask & 4) >> 1) | ((mask & 2) << 1)  # left, right, middle as Windows counts them
         w.say(f"m {x} {y} {held}")
-        self.buttons = mask
+        self.buttons, self.at = mask, (x, y)
 
     # -- Windows to viewer --
     def layout(self):
@@ -752,18 +908,25 @@ class Client:
         while not self.closed and not w.ended:
             began = time.monotonic()
             with self.cond:
-                while not self.closed and not w.ended and not (
-                        self.wanted and (self.dirty or self.full or self.generation != w.generation or self.answer is not None
+                while not self.closed and not w.ended and self.text is None and not (
+                        self.wanted and (self.dirty or self.copies or self.full or self.generation != w.generation or self.answer is not None
                                          or (self.shape != w.cursor and ENC_CURSOR in self.encodings))):
                     self.cond.wait(1.0)
                 if self.closed or w.ended:
                     return
-                dirty, self.dirty = self.dirty, []
-                full, self.full = self.full, False
-                answer, self.answer = self.answer, None
-                self.wanted = False
-            rects = []
+                text, self.text = self.text, None
+            if text is not None:
+                data = text.encode("latin-1", "replace")
+                self.send(struct.pack(">B3xI", 3, len(data)) + data)
+                continue
+            rects, alone = [], False
             with w.lock:
+                with self.cond:   # in one with the pixels: nothing is drawn between the list and them
+                    dirty, self.dirty = self.dirty, []
+                    copies, self.copies = self.copies, []
+                    full, self.full = self.full, False
+                    answer, self.answer = self.answer, None
+                    self.wanted = False
                 sw, sh = w.size
                 if self.generation != w.generation or (sw, sh) != self.size:
                     self.generation = w.generation
@@ -776,10 +939,19 @@ class Client:
                         else:
                             raise EOFError("the screen changed its size and the viewer cannot follow")
                         self.size = (sw, sh)
+                        alone = True
                     full = True
                 if answer is not None:
                     rects.append(self.screen(answer[0], answer[1], sw, sh))
+                if not full:
+                    rects += [struct.pack(">HHHHiHH", *c[:4], ENC_COPY_RECT, *c[4:]) for c in copies]
                 boxes = [(0, 0, sw, sh)] if full else unite(dirty)
+                if alone:
+                    # The size goes alone and the picture with the next update, as from TigerVNC: of pixels in the same
+                    # update, Guacamole's guacd 1.6.0 was seen not to show some that are outside the old size.
+                    boxes = []
+                    with self.cond:
+                        self.full = True
                 parts = []
                 for x, y, bw, bh in boxes:
                     bw, bh = min(bw, sw - x), min(bh, sh - y)
@@ -808,15 +980,18 @@ class Client:
     def run(self):
         w = self.windows
         joined = False
+        late = threading.Timer(60 + 30, self.hang_up)   # a stranger who sends a byte now and then; Windows may take the 60 to start
+        late.daemon = True
+        late.start()
         try:
             self.sock.settimeout(30)
-            self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             if not self.handshake():
                 return
+            late.cancel()
             self.sock.settimeout(None)
             w.clients.append(self)
             joined = True
-            w.look(True)
+            w.look()
             if w.clip:
                 self.cut(w.clip)
             threading.Thread(target=self.writer, daemon=True).start()
@@ -824,14 +999,16 @@ class Client:
         except (EOFError, OSError, struct.error):
             pass
         finally:
+            late.cancel()
             self.closed = True
             self.wake()
             for vk in self.down.values():
                 w.say(f"k {vk} 0")
+            if self.buttons & 7:   # gone in the middle of a drag
+                w.say(f"m {self.at[0]} {self.at[1]} 0")
             if joined:
                 w.clients.remove(self)
-                if not w.clients:
-                    w.look(False)
+                w.look()
             try:
                 self.sock.close()
             except OSError:
@@ -844,10 +1021,139 @@ class Client:
             pass
         finally:
             self.closed = True
-            try:
-                self.sock.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
+            self.hang_up()
+
+    def hang_up(self):
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+
+class WebSocket:
+    """The server's end of a browser's WebSocket, used like the socket of a VNC viewer: what noVNC sends and gets, in binary frames."""
+
+    def __init__(self, sock):
+        self.sock, self.got, self.lock = sock, bytearray(), threading.Lock()
+        self.settimeout, self.shutdown, self.close = sock.settimeout, sock.shutdown, sock.close
+
+    def exactly(self, n):
+        data = bytearray()
+        while len(data) < n:
+            part = self.sock.recv(n - len(data))
+            if not part:
+                raise EOFError
+            data += part
+        return data
+
+    def frame(self, kind, data):
+        n = len(data)
+        head = struct.pack(">BB", 0x80 | kind, n) if n < 126 else struct.pack(">BBH", 0x80 | kind, 126, n) if n < 1 << 16 else struct.pack(">BBQ", 0x80 | kind, 127, n)
+        with self.lock:
+            self.sock.sendall(head + data)
+
+    def recv(self, n):
+        while not self.got:
+            first, size = self.exactly(2)
+            length = size & 0x7F
+            if length == 126:
+                (length,) = struct.unpack(">H", self.exactly(2))
+            elif length == 127:
+                (length,) = struct.unpack(">Q", self.exactly(8))
+            kind = first & 15
+            # A browser always masks. noVNC sends 10 KB at most in one, and the longest message that is taken is 1 MB of clipboard.
+            if not size & 0x80 or length > (125 if kind & 8 else 1 << 21):
+                return b""
+            mask = self.exactly(4)
+            data = self.exactly(length)
+            key = bytes(mask) * (length // 4 + 1)
+            data = (int.from_bytes(data, "little") ^ int.from_bytes(key[:length], "little")).to_bytes(length, "little")
+            if kind == 8:
+                return b""
+            if kind == 9:
+                self.frame(10, data)
+            elif kind in (0, 1, 2):
+                self.got += data
+        data = bytes(self.got[:n])
+        del self.got[:n]
+        return data
+
+    def sendall(self, data):
+        self.frame(2, data)
+
+
+TYPES = {"html": "text/html; charset=utf-8", "js": "text/javascript", "css": "text/css", "json": "application/json", "svg": "image/svg+xml",
+         "png": "image/png", "ico": "image/x-icon", "woff": "font/woff", "woff2": "font/woff2", "ttf": "font/ttf", "oga": "audio/ogg", "mp3": "audio/mpeg"}
+
+
+def pages(folder):
+    """name -> file of all that is served. A request only chooses among these names: no path is made from what it says."""
+    found = {}
+    for at, _, files in os.walk(folder, followlinks=True):
+        for f in files:
+            path = os.path.join(at, f)
+            if os.path.isfile(path):
+                found[os.path.relpath(path, folder)] = path
+    return found
+
+
+def welcome(heads):
+    """Whether the page that opens the WebSocket is this server's. Any page in the same browser can open one to 127.0.0.1, and
+    the browser does not stop it: it only says in Origin where the page is from. A1_WEB_ORIGINS: other names, or *, for a
+    proxy that changes Host."""
+    origin = heads.get("origin", "").lower()
+    if not origin:   # not a browser
+        return True
+    name = origin.partition("://")[2]
+    more = os.environ.get("A1_WEB_ORIGINS", "").lower().replace(",", " ").split()
+    return bool(name) and name in (heads.get("host", "").lower(), heads.get("x-forwarded-host", "").lower()) or "*" in more or origin in more or name in more
+
+
+def browser(windows, sock, password, files):
+    """One connection of a browser: noVNC's files, or its WebSocket. Without a process of websockify for it, which took 21 MB."""
+    import base64
+    import hashlib
+    from urllib.parse import unquote
+    try:
+        data, end = b"", time.monotonic() + 15
+        while b"\r\n\r\n" not in data:
+            sock.settimeout(max(0.1, end - time.monotonic()))
+            part = sock.recv(4096)
+            if not part or len(data) > 1 << 15 or time.monotonic() > end:
+                return sock.close()
+            data += part
+        sock.settimeout(None)   # from here accept()'s limit holds: 30 s in which nothing is taken
+        lines = data.split(b"\r\n\r\n")[0].decode("latin-1").split("\r\n")
+        words = lines[0].split(" ")
+        heads = {k.strip().lower(): v.strip() for k, _, v in (line.partition(":") for line in lines[1:])}
+
+        def answer(status, kind="text/plain", body=b"", more=""):
+            head = f"HTTP/1.1 {status}\r\nContent-Length: {len(body)}\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\nContent-Type: {kind}\r\n{more}\r\n"
+            sock.sendall(head.encode("latin-1") + (body if words[0] == "GET" else b""))
+            sock.close()
+        if "websocket" in heads.get("upgrade", "").lower() and "sec-websocket-key" in heads:
+            if not password and not welcome(heads):
+                print(f"[a1] a page of {heads['origin'][:200]!r} asked for the screen and was refused. If that is your proxy's name: A1_WEB_ORIGINS, or a password (A1_VNC_PASSWORD)", flush=True)
+                return answer("403 Forbidden")
+            accept = base64.b64encode(hashlib.sha1((heads["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
+            kinds = [p.strip() for p in heads.get("sec-websocket-protocol", "").split(",")]
+            sock.sendall(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept +
+                          ("\r\nSec-WebSocket-Protocol: binary" if "binary" in kinds else "") + "\r\n\r\n").encode())
+            return Client(windows, WebSocket(sock), password).run()
+        if words[0] not in ("GET", "HEAD") or len(words) < 2:
+            return answer("405 Method Not Allowed")
+        file = files.get(unquote(words[1].split("?")[0]).lstrip("/") or "index.html")
+        if not file:
+            return answer("404 Not Found")
+        with open(file, "rb") as f:
+            stat = os.fstat(f.fileno())
+            tag = f'"{stat.st_mtime_ns:x}-{stat.st_size:x}"'
+            same = heads.get("if-none-match") == tag
+            body = b"" if same else f.read()
+        answer("304 Not Modified" if same else "200 OK", TYPES.get(file.rsplit(".", 1)[-1], "application/octet-stream"), body,
+               f"Cache-Control: no-cache\r\nETag: {tag}\r\n")
+    except (OSError, EOFError, ValueError):
+        sock.close()
 
 
 def control(windows):
@@ -897,22 +1203,36 @@ def ask(words):
     return 0
 
 
+def listen(windows, listener, password, web=None, web_port=8080):
+    """Takes viewers at the listener, and browsers at web_port when there is a folder with noVNC's files."""
+    def accept(listener, serve_one):
+        while True:
+            try:
+                sock, _ = listener.accept()
+                # A viewer whose computer sleeps or is gone is noticed, and one that takes nothing for 30 seconds is let go.
+                for level, name, value in ((socket.IPPROTO_TCP, socket.TCP_NODELAY, 1), (socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1),
+                                           (socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 60), (socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 15),
+                                           (socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 4), (socket.SOL_SOCKET, socket.SO_SNDTIMEO, struct.pack("ll", 30, 0))):
+                    sock.setsockopt(level, name, value)
+            except OSError:
+                time.sleep(0.1)   # one that was gone before it was taken, or no more files to open: the next may do
+                continue
+            threading.Thread(target=serve_one, args=(sock,), daemon=True).start()
+    threading.Thread(target=accept, args=(listener, lambda sock: Client(windows, sock, password).run()), daemon=True).start()
+    if web:
+        files = pages(web)
+        door = socket.create_server(("0.0.0.0", web_port))
+        threading.Thread(target=accept, args=(door, lambda sock: browser(windows, sock, password, files)), daemon=True).start()
+        return door
+
+
 def serve(programs):
     windows = Windows(programs)
     password = os.environ.pop("A1_VNC_PASSWORD", "")
     listener = socket.create_server(("0.0.0.0", int(os.environ.get("A1_VNC_PORT", "5900"))))
     windows.begin()
     threading.Thread(target=control, args=(windows,), daemon=True).start()
-
-    def accept():
-        while True:
-            try:
-                sock, _ = listener.accept()
-            except OSError:
-                return
-            c = Client(windows, sock, password)
-            threading.Thread(target=c.run, daemon=True).start()
-    threading.Thread(target=accept, daemon=True).start()
+    listen(windows, listener, password, os.environ.get("A1_WEB"), int(os.environ.get("A1_WEB_PORT", "8080")))
 
     stopping = []
     signal.signal(signal.SIGTERM, lambda *_: stopping.append(time.monotonic()))

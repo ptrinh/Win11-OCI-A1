@@ -16,7 +16,7 @@
 A frame is one update of the VNC server, asked for again as soon as one arrived: what a viewer can show.
 The pointer is moved through VNC, as a viewer moves it.
 """
-import collections, os, socket, struct, subprocess, sys, threading, time
+import collections, os, socket, struct, subprocess, sys, threading, time, zlib
 
 TICK = os.sysconf("SC_CLK_TCK")
 
@@ -90,12 +90,14 @@ def snapshot():
 
 
 class Viewer(threading.Thread):
-    """A VNC viewer that shows nothing: it counts the updates and their bytes."""
+    """A VNC viewer that shows nothing: it counts the updates and their bytes. With keep it has the picture, too (Tight and copies)."""
 
-    def __init__(self, port=5900, encoding=16):
+    def __init__(self, port=5900, encoding=16, keep=False):
         super().__init__(daemon=True)
         self.picture = self.canvas = None
         self.covered = 0
+        self.keep, self.unzip = keep, zlib.decompressobj()
+        self.copied = 0
         self.frames = self.bytes = self.pixels = 0
         self.running = True
         s = self.s = socket.create_connection(("127.0.0.1", port))
@@ -119,7 +121,8 @@ class Viewer(threading.Thread):
         # What viewers ask for: the bytes of a pixel as Windows has them. Then the encodings: Tight (7), as noVNC,
         # or ZRLE (16) where the server has no Tight without JPEG to count simply, or Raw (0) for a picture to keep.
         s.sendall(struct.pack(">B3xBBBBHHHBBB3x", 0, 32, 24, 0, 1, 255, 255, 255, 16, 8, 0))
-        s.sendall(struct.pack(">BxHiii", 2, 3, encoding, 0, -223))
+        kinds = [encoding, 0, -223] + ([1] if os.environ.get("A1_MEASURE_COPY", "1") == "1" else [])
+        s.sendall(struct.pack(f">BxH{len(kinds)}i", 2, len(kinds), *kinds))
         self.lock = threading.Lock()
 
     def pointer(self, x, y, mask=0):
@@ -175,17 +178,36 @@ class Viewer(threading.Thread):
                                 self.picture = bytes(self.canvas)
                             self.bytes += len(data)
                             area += w * h
+                        elif enc == 1:  # a copy of what the viewer has
+                            fx, fy = struct.unpack(">HH", self.get(4))
+                            self.bytes += 4
+                            self.copied += w * h
+                            area += w * h
+                            if self.keep:
+                                rows = [self.canvas[((fy + i) * self.w + fx) * 4:((fy + i) * self.w + fx + w) * 4] for i in range(h)]
+                                for i, row in enumerate(rows):
+                                    self.canvas[((y + i) * self.w + x) * 4:((y + i) * self.w + x + w) * 4] = row
                         elif enc == 7:  # Tight without JPEG: a fill, or zlib with a length
                             how = self.get(1)[0] >> 4
                             if how == 8:
-                                self.get(3)
+                                rgb = self.get(3) * (w * h)
                                 self.bytes += 3
                             elif how < 8 and not how & 4:
                                 n = w * h * 3 if w * h * 3 < 12 else self.compact()
-                                self.get(n)
+                                rgb = self.get(n)
+                                if self.keep and w * h * 3 >= 12:
+                                    rgb = self.unzip.decompress(rgb)
                                 self.bytes += n
                             else:
                                 raise EOFError
+                            if self.keep:
+                                if self.canvas is None or len(self.canvas) != self.w * self.h * 4:
+                                    self.canvas = bytearray(self.w * self.h * 4)
+                                px = bytearray(w * h * 4)
+                                px[0::4], px[1::4], px[2::4] = rgb[2::3], rgb[1::3], rgb[0::3]
+                                for row in range(h):
+                                    at = ((y + row) * self.w + x) * 4
+                                    self.canvas[at:at + w * 4] = px[row * w * 4:(row + 1) * w * 4]
                             area += w * h
                         elif enc == -223:
                             self.w, self.h = w, h
@@ -220,11 +242,13 @@ def timed(seconds, act=None, viewer=None):
     took = time.monotonic() - t0
     p1, c1 = processes(), cgroup()
     frames, sent, pixels = viewer.frames - f0, viewer.bytes - b0, viewer.pixels - x0
-    viewer.running = False
+    viewer.running = getattr(viewer, "keep", False)  # one that is checked goes on
     cpu = (c1["cpu_usec"] - c0["cpu_usec"]) / 1e6 / took * 100
     throttled = (c1["throttled_usec"] - c0["throttled_usec"]) / 1e6 / took * 100
     print(f"{took:.1f} s: {frames / took:.1f} frames/s to the viewer, {sent / took / 1024:.0f} KB/s, "
           f"{pixels / max(frames, 1) / (viewer.w * viewer.h) * 100:.0f} % of the screen a frame ({viewer.w}x{viewer.h})")
+    if getattr(viewer, "copied", 0):
+        print(f"of the pixels {viewer.copied / max(viewer.pixels, 1) * 100:.0f} % were copies of what the viewer had")
     print(f"processor: {cpu:.1f} % of one core for the whole container (held back by the limit {throttled:.0f} % of the time)")
     used = collections.Counter()
     for pid, (name, ticks, _) in p1.items():
@@ -235,9 +259,22 @@ def timed(seconds, act=None, viewer=None):
     print(f"memory: anon {c1['anon_mb']} MB")
 
 
+def check(viewer):
+    """A1_MEASURE_CHECK=1: whether the picture that the viewer put together is the one that the server has."""
+    time.sleep(1)
+    v = Viewer(encoding=0)
+    v.start()
+    time.sleep(1.5)
+    a, b = bytes(viewer.canvas), v.picture
+    wrong = sum(a[i:i + 3] != b[i:i + 3] for i in range(0, len(b), 4)) if b and len(a) == len(b) else -1
+    print(f"check: {wrong} pixels differ from the server's picture")
+    v.running = False
+
+
 def connect():
     """A viewer that counts, with the encoding that fits the server: Tight where it has no JPEG in it (vnc_host.py), else ZRLE."""
-    v = Viewer(encoding=int(os.environ.get("A1_MEASURE_ENCODING", "7" if os.environ.get("A1_VIEWER", "direct") == "direct" else "16")))
+    v = Viewer(encoding=int(os.environ.get("A1_MEASURE_ENCODING", "7" if os.environ.get("A1_VIEWER", "direct") == "direct" else "16")),
+               keep=os.environ.get("A1_MEASURE_CHECK") == "1")
     v.start()
     return v
 
@@ -311,6 +348,8 @@ def main():
         time.sleep(0.3)
         v.pointer(x1, y1)
         time.sleep(0.3)
+        if v.keep:
+            check(v)
     elif verb == "wheel":
         x, y = map(int, a[1:3])
         seconds = float(a[3]) if len(a) > 3 else 10
@@ -324,6 +363,8 @@ def main():
             v.pointer(x, y)
             time.sleep(1 / 20)
         timed(seconds, act, v)
+        if v.keep:
+            check(v)
     else:
         print(__doc__)
         return 2

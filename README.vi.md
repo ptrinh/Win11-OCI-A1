@@ -135,8 +135,10 @@ Các số liệu đằng sau từng lựa chọn nằm trong [docs/oci-a1.md](do
 | `A1_SCALE` | `auto` | `100` | `direct`: cỡ chữ và biểu tượng tính theo phần trăm, 100 đến 300. `auto` là 100, và trình xem nào yêu cầu chiều rộng hơn 2000 pixel (màn hình HiDPI yêu cầu đủ mọi pixel thiết bị) thì nhận một nửa mỗi chiều rồi tự phóng to: 28 khung hình mỗi giây so với 20 cho kích thước đầy đủ ở 200 %. |
 | `A1_VIEWER_RESIZE` | `1` | `1` | `direct`: `0` giữ `A1_RESOLUTION` bất kể trình xem yêu cầu gì. |
 | `A1_MAX_PIXELS` | `2304000` | | `direct`: số pixel tối đa mà yêu cầu của một trình xem có thể làm màn hình đạt tới (1920x1200). Tăng nó cùng với `A1_SCALE=200` để có hình ảnh HiDPI sắc nét. |
-| `A1_VNC_ZLIB` | `1` | | `direct`: mức nén 1 đến 9, hoặc `rle`. |
+| `A1_VNC_ZLIB` | `1` | | `direct`: mức nén 1 đến 9, hoặc `rle`. Mức 1 do zlib-ng làm (mức 2 của nó), tốn 45 đến 70 % thời gian CPU của zlib và ít byte hơn. |
 | `A1_VNC_PASSWORD` | không có | không có | VNC hỏi mật khẩu này. Không đặt thì bất kỳ ai tới được cổng đều vào được. |
+| `A1_VNC_COPY` | `1` | | `direct`: mảng hình chỉ đổi chỗ (cửa sổ bị kéo, trang được cuộn) thì trình xem tự chép. `0`: gửi lại. |
+| `A1_WEB_ORIGINS` | không có | | `direct`, khi không có mật khẩu: trang của một site khác không lấy được màn hình. Nếu đứng sau một proxy đổi header `Host` thì đặt tên bạn dùng để mở trang; `*` cho mọi trang vào. |
 | `A1_SERVICES_OFF` | không có | không có | Các service của Windows không bao giờ khởi động, theo tên (`POCKETNT_SERVICES`). |
 | `A1_LEGACY` | `0` | `0` | `1`: chương trình cho MS-DOS và Windows 16-bit khởi động trong các trình giả lập được tải về cho việc đó. Xem [Chương trình cũ](#chương-trình-cũ). |
 | `ACCEPT_VCREDIST_LICENSE` | | | `yes`, cùng với `A1_LEGACY=1`: Visual C++ runtime cho x86 của Microsoft được tải về và cài, theo điều khoản của Microsoft. |
@@ -252,6 +254,7 @@ nó giữa những người không được phép biết về nhau.
 | Việc tải về bị dừng | Khởi động lại container; nó sẽ tải tiếp. Phải còn trống 15 GB. |
 | Màn hình đen với một thanh tác vụ | Đó chính là desktop: `A1_WALLPAPER=keep` đưa ảnh nền trở lại. |
 | Trang trên trình duyệt báo không kết nối được | `docker logs` phải hiện `browser: ...`; tunnel phải forward đúng cổng bạn đã publish. |
+| Như trên, và `docker logs` ghi `a page of ... asked for the screen and was refused` | Một proxy phía trước đổi header `Host`: đặt `A1_WEB_ORIGINS` là tên bạn mở, hoặc đặt `A1_VNC_PASSWORD`. |
 | Một chương trình console khởi động bằng `vnc_host.py raw` không có cửa sổ | Dùng `run`, nó khởi động chương trình giống như menu Start. |
 | Mọi thứ đều chậm | `docker exec NAME python3 /opt/a1/measure.py idle 20` cho biết tiến trình nào chiếm thời gian, và giới hạn CPU của container đã kìm nó lại bao nhiêu lần. |
 
@@ -282,6 +285,7 @@ mỗi loại bộ xử lý trên một runner dùng bộ xử lý đó, tổng c
 | Tải về trong lúc build | Từ | Được ghim theo |
 | --- | --- | --- |
 | SDL 3, Vulkan-Headers, `stb_truetype.h` | các repository GitHub của chúng | SHA-256, trong script của upstream |
+| zlib-ng 2, python-zlib-ng 1.1.0 (giấy phép zlib và PSF-2.0; kèm trong image) | pypi.org/project/zlib-ng | SHA-256, trong Dockerfile |
 | llvm-mingw 20261215 | github.com/mstorsjo/llvm-mingw | SHA-256 |
 | zig 0.17.0 | PyPI (`ziglang`) | phiên bản |
 | Android NDK 29.0.14206865 | Google, qua `sdkmanager` | phiên bản |

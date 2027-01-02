@@ -126,8 +126,10 @@ docker stop win11-1                                                  # Windows s
 | `A1_SCALE` | `auto` | `100` | `direct`：文字和图标的大小，以百分比计，100 到 300。`auto` 是 100，而请求宽度超过 2000 像素的查看器（要求每个设备像素的 HiDPI 显示器）得到长宽各一半的画面并自行放大：每秒 28 帧，对比 200 % 下完整尺寸的 20 帧。 |
 | `A1_VIEWER_RESIZE` | `1` | `1` | `direct`：`0` 表示无论查看器请求什么都保持 `A1_RESOLUTION`。 |
 | `A1_MAX_PIXELS` | `2304000` | | `direct`：查看器的请求最多能让屏幕达到的像素数（1920x1200）。想要清晰的 HiDPI 画面，就把它和 `A1_SCALE=200` 一起调高。 |
-| `A1_VNC_ZLIB` | `1` | | `direct`：压缩级别 1 到 9，或 `rle`。 |
+| `A1_VNC_ZLIB` | `1` | | `direct`：压缩级别 1 到 9，或 `rle`。级别 1 由 zlib-ng 完成（它的级别 2），处理器时间为 zlib 的 45 % 到 70 %，字节也更少。 |
 | `A1_VNC_PASSWORD` | 无 | 无 | VNC 会要求输入它。不设的话，任何能连到端口的人都能进来。 |
+| `A1_VNC_COPY` | `1` | | `direct`：画面中只是移动了位置的部分（拖动的窗口、滚动的页面）由查看器自己复制。`0`：重新发送。 |
+| `A1_WEB_ORIGINS` | 无 | | `direct` 且没有密码时：别的网站的页面拿不到屏幕。如果前面的代理会改 `Host` 头，就填你打开页面所用的名称；`*` 允许所有页面。 |
 | `A1_SERVICES_OFF` | 无 | 无 | 永不启动的 Windows 服务，按名称指定（`POCKETNT_SERVICES`）。 |
 | `A1_LEGACY` | `0` | `0` | `1`：MS-DOS 和 16 位 Windows 的程序在为此下载的模拟器中启动。见[老程序](#老程序)。 |
 | `ACCEPT_VCREDIST_LICENSE` | | | `yes`，与 `A1_LEGACY=1` 一起：按 Microsoft 的条款下载并安装 Microsoft 的 x86 版 Visual C++ 运行库。 |
@@ -236,6 +238,7 @@ KSM 会让一个容器通过计时得知另一个容器是否持有某个给定�
 | 下载中断 | 重新启动容器；它会接着下载。必须有 15 GB 空闲空间。 |
 | 黑屏加一条任务栏 | 那就是桌面：`A1_WALLPAPER=keep` 可以把壁纸找回来。 |
 | 浏览器页面提示无法连接 | `docker logs` 必须显示 `browser: ...`；隧道必须转发你发布的那个端口。 |
+| 同上，并且 `docker logs` 里有 `a page of ... asked for the screen and was refused` | 前面的代理改了 `Host` 头：把 `A1_WEB_ORIGINS` 设为你打开的名称，或设置 `A1_VNC_PASSWORD`。 |
 | 用 `vnc_host.py raw` 启动的控制台程序没有窗口 | 改用 `run`，它像开始菜单那样启动程序。 |
 | 一切都很慢 | `docker exec NAME python3 /opt/a1/measure.py idle 20` 会显示哪个进程占用了时间，以及容器的 CPU 限制有多少次拖住了它。 |
 
@@ -265,6 +268,7 @@ x64 构建；容器里的 GPU 不是这个镜像负责配置的东西。
 | 构建时下载 | 来源 | 固定方式 |
 | --- | --- | --- |
 | SDL 3、Vulkan-Headers、`stb_truetype.h` | 它们的 GitHub 仓库 | SHA-256，在上游的脚本里 |
+| zlib-ng 2、python-zlib-ng 1.1.0（zlib 和 PSF-2.0 许可，随附于镜像中） | pypi.org/project/zlib-ng | SHA-256，在 Dockerfile 里 |
 | llvm-mingw 20261215 | github.com/mstorsjo/llvm-mingw | SHA-256 |
 | zig 0.17.0 | PyPI（`ziglang`） | 版本 |
 | Android NDK 29.0.14206865 | Google，通过 `sdkmanager` | 版本 |

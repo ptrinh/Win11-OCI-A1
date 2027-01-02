@@ -82,11 +82,61 @@ just before. It did not happen under `strace` or with three other window manager
 not found. The entrypoint now lets such a command's processes end first and starts the window again
 when no kernel appears within 45 s.
 
+### What is sent, and by which process (2027-01-02)
+
+The kernel says which part of the picture programs drew again, which is more than what looks different. Since then `vnc_host.py`
+compares that part with what viewers have, sends only the difference, and finds what only moved (a dragged window, a scrolled page),
+which the viewer copies within its own picture (CopyRect). It also serves noVNC's page and WebSocket itself, so no `websockify` runs.
+The same machine and the same kernel (0.6.5), runs of 10 s each (range of three for the drag, four for the scroll), 1280x800, 2 cores,
+load average 1 to 3:
+
+| | Before | After |
+| --- | --- | --- |
+| Idle desktop, no viewer: anonymous memory | 125 MB | 105 to 106 MB |
+| Explorer dragged: sent | 2470 to 2471 KB/s | under 1 KB/s: 99 % of the pixels were copies |
+| Explorer dragged: processor, whole container | 34 % | 21 to 22 % |
+| of it `vnc_host.py` | 21 % | 9 % |
+| Explorer dragged: frames a second | 30 | 30 |
+| Edge, a page of text scrolled 20 notches a second: sent | 1710 to 1712 KB/s | 491 KB/s: 68 to 71 % copies |
+| Edge scrolled: processor, whole container | 39 to 41 %, one run 59 % | 33 to 35 %, one run 52 % |
+| of it `vnc_host.py` | 14 % | 9 % |
+| Edge scrolled: frames a second | 20 | 20 |
+
+That is with the wallpaper off and a window of one's own over a black desktop, the best case for a copy. On a page whose lines are all
+alike, a scroll cannot be told from another one and is sent as before.
+
+The copies depend on a picture that holds still. The kernel waits with the next one until the display has said `g` for the last; the
+VNC host used to say it once more whenever a viewer came back, after which the kernel took it for a display that had stopped and drew
+into the picture while it was read: with that, only 40 to 48 % of the pixels of the same drag were found as copies.
+
+Tried with noVNC in Chromium and Firefox (Playwright's, headless) and with Apache Guacamole's `guacd` 1.6.0 and its JavaScript client,
+up to three viewers at once: after dragging, scrolling in Edge, typing, changes of the size and a cut connection, each canvas was
+compared with the server's picture, pixel by pixel. `guacd` used to show parts of an old picture after the size changed (14 of 35
+changes); a new size now goes out in an update of its own (0 of 35).
+
+### By what it is compressed
+
+`zlib-ng` (2.3.3 in its authors' wheel for Python, 120 KB to download, 350 KB unpacked) does level 1 of `A1_VNC_ZLIB` since 2027-01-02, with
+its own level 2. What the VNC host compressed in three sessions was recorded and compressed again, each part ended with a sync flush
+as it is sent. Processor time of one core, median of three, and what came out; zlib unpacked every one of them to what it had been:
+
+| | 188 parts of a page being scrolled, 77 MB | 142 parts of windows that open, 72 MB | 194 parts of an animation with gradients, 371 MB |
+| --- | --- | --- | --- |
+| zlib, level 1 | 241 ms, 3.17 MB | 185 ms, 2.66 MB | 2384 ms, 66.5 MB |
+| ISA-L 1.9.1 (`isal`), level 1 | 91 ms, 3.27 MB | 82 ms, 2.80 MB | 1170 ms, 75.6 MB |
+| zlib-ng, level 1 | 79 ms, 3.99 MB | 66 ms, 3.42 MB | 1084 ms, 96.5 MB |
+| **zlib-ng, level 2** | 102 ms, 2.50 MB | 87 ms, 2.24 MB | 1597 ms, 61.8 MB |
+
+It is the only one that takes less than zlib in both. ISA-L would save some more processor time where much changes, for a seventh more
+bytes: that animation in Edge, 30 frames a second, took the container 106 to 116 % of a core with zlib, 95 to 104 % with zlib-ng and
+90 to 95 % with ISA-L, at 10.6, 9.8 and 12.0 MB a second. Scrolled text was within the noise of the whole container: little is left
+to compress there once moved parts go as copies.
+
 ## Settings that were tried
 
 | Setting | Measured | Default |
 | --- | --- | --- |
-| `A1_VNC_ZLIB` 1 / `rle` / 6, dragging | 66 % / 70 % / 83 % of a core, 2.4 / 5.0 / 1.9 MB a second | 1. `rle` (run lengths and Huffman only) did **not** help: twice the bytes for the same processor time |
+| `A1_VNC_ZLIB` 1 / `rle` / 6, dragging (all by zlib, before copies) | 66 % / 70 % / 83 % of a core, 2.4 / 5.0 / 1.9 MB a second | 1. `rle` (run lengths and Huffman only) did **not** help: twice the bytes for the same processor time |
 | `A1_WALLPAPER` `none` / `keep`, dragging | 2.4 / 5.1 MB a second, 59 / 66 % | `none` |
 | `A1_RENDERER` `warp` / `lavapipe`, GDI programs (Explorer, Notepad) | 60 / 63 % dragging, 23 / 29 % scrolling | `warp`: **no difference** beyond noise |
 | `A1_RENDERER` `warp` / `lavapipe`, Edge scrolling a long page | 18.8 / 15.9 frames a second, 66 / 65 % | `warp`: no difference here either. `A1_RENDER_THREADS` was therefore not explored |
