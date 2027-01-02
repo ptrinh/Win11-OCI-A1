@@ -220,6 +220,90 @@ cores. Reckoned from the figures above, not measured with that many machines:
 
 `A1_KSM=1` stays the default: it costs nothing while the host's KSM is off.
 
+## Compressing the installed Windows
+
+Nothing here is set up by this repository, and no default changes. The sizes and speeds were measured on
+2027-01-02 by making the files in a container. **No such file was mounted and no machine was run on one**:
+that needs a mount on the host. What was not tried says so.
+
+*Sizes*, for a base with Edge, 7-Zip and .NET's libraries compiled (21,106 files, 0.6.3):
+
+| | `rootfs` alone | `rootfs` and `rootfs.images` | Processor time to make the second |
+| --- | --- | --- | --- |
+| ext4, as now | 7315 MB | 8601 MB | |
+| erofs, lz4, 16 KB clusters | not made | 4870 MB | 23 s |
+| erofs, lz4hc level 9, 64 KB clusters | 3487 MB | 4057 MB | 320 s |
+| squashfs, zstd level 1, 128 KB blocks | 2973 MB | 3501 MB | 33 s |
+| squashfs, zstd level 15, 128 KB blocks | not made | 2947 MB | 1100 s |
+
+`mksquashfs` also stores files with the same contents once, which is part of its lead. erofs with zstd
+was not made: Ubuntu 24.04's `mkfs.erofs` 1.7.1 lacks it.
+
+*Unpacking*, one core, 300 MB of libraries from `System32` in memory, three runs: zstd level 1 595 MB a
+second, zstd level 15 440 to 490, lz4hc about 2480 (128 KB blocks for zstd, 256 KB for lz4). So for each GB that is read
+from the disk the first time, about 1.7 s of a core with zstd and 0.4 s with lz4, and less than half as
+much to read. That is reckoned from the speed of the command line tools; the kernel's own, and the time
+until a desktop is up, were not measured. What is in the file cache is unpacked there, so a second read
+costs nothing more and the cache takes as much memory as now.
+
+**Is it worth it.** It saves 4 to 5 GB once for each host, not for each machine: a machine's own layer
+stays as it is. On an A1 with its 200 GB, no. On a small disk, erofs with lz4hc is what to try first: it
+unpacks four times as fast as zstd and takes 0.5 GB more.
+
+### The base as an erofs file (not tried)
+
+What it needs: root on the host or the right to run docker; a kernel from 6.12 on with
+`CONFIG_EROFS_FS_BACKED_BY_FILE` and `CONFIG_EROFS_FS_ZIP` (`grep EROFS /boot/config-$(uname -r)`; Ubuntu's
+7.0.0-1020-oracle has both), else a loop device that somebody sets up as root; space for both copies
+until the old one is removed. The file cannot be changed: a new base is a new file.
+
+1. Make the file. This step was run, without the exclusion. Nothing may use the base meanwhile.
+
+   ```sh
+   docker volume create win11-z-file
+   docker run --rm --user 0 --entrypoint sh -v win11-base:/b:ro -v win11-z-file:/out ubuntu:24.04 -c '
+     apt-get update -q && apt-get install -yq erofs-utils &&
+     mkfs.erofs -zlz4hc,9 -C65536 --exclude-path=rootfs.images /out/base.erofs /b'
+   ```
+
+   `rootfs.images` stays out because it would be of no use: PocketNT takes an image from there only if
+   the inode number and the change time of the file it was made from are still the same
+   (`same_origin` in `kernel/src/image.cpp`), and in the new file system they are not. So **each machine
+   makes its images again in its own layer**, uncompressed, which took 279 MB for a desktop alone when it
+   was measured for another change. From about ten machines on, that is more than the compression saves.
+
+2. Have Docker mount it, and keep it mounted. A volume is only mounted while a container has it.
+
+   ```sh
+   docker volume create --driver local --opt type=erofs --opt o=ro \
+     --opt device="$(docker volume inspect -f '{{.Mountpoint}}' win11-z-file)/base.erofs" win11-z
+   docker run -d --name win11-z-keep --restart unless-stopped --entrypoint sleep \
+     -v win11-z:/b:ro ubuntu:24.04 infinity
+   ```
+
+3. Make each machine's overlay with `lowerdir` = the mountpoint of `win11-z`. `scripts/a1-machines.sh`
+   refuses a base that a running container uses, which is right for a base that can be written and in the
+   way here, so its `docker volume create` lines have to be run by hand.
+
+After the host starts, `win11-z-keep` has to run before any machine; Docker does not promise that order. A
+machine that starts first would find an empty folder in place of Windows. So machines made this way
+should not have a restart policy of their own.
+
+### Compression by the file system under Docker's volumes (not tried)
+
+btrfs (`compress=zstd:1`) packs at most 128 KB at a time, so the sizes for squashfs with zstd level 1 are a guide,
+without its storing the same files once. It can be written, so machines' layers get smaller too, and the base is a
+plain volume as now. It needs a disk or partition of its own for btrfs, made and mounted by the
+host's administrator, and volumes there:
+
+```sh
+docker volume create --driver local --opt type=none --opt o=bind --opt device=/mnt/btrfs/win11-base win11-base
+```
+
+`scripts/a1-machines.sh` would need the same for the layers, and does not do that: Docker reports its own folder as such a volume's
+mountpoint, not `/mnt/btrfs/...`. Programs are mapped from their files all the time; Linux allows that
+on btrfs, erofs and squashfs, compressed or not, while ZFS keeps mapped pages in its own cache as well, which costs memory twice.
+
 ## Upstream 0.6.0, and the build from source
 
 The same checks on one test machine (an overlay machine on the Windows that 0.5.7 had installed; each
